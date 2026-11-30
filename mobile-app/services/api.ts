@@ -4,7 +4,7 @@ import { DrawResult, LatestIndex } from '../types/lottery';
 
 export const DATA_BASE_URL =
   process.env.EXPO_PUBLIC_DATA_BASE_URL ??
-  'https://rahulpravi14.github.io/kerala-lottery-result';
+  'https://rahulpravi.github.io/kerala-lottery-result';
 
 const LATEST_CACHE_KEY = 'klottery:latest_index';
 const drawCacheKey = (drawDate: string) => `klottery:draw:${drawDate}`;

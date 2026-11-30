@@ -47,7 +47,7 @@ export async function checkForAppUpdate(): Promise<UpdateCheckResult | null> {
       releaseNotes: info.releaseNotes ?? '',
       downloadUrl:
         info.downloadUrl ??
-        'https://github.com/rahulpravi14/kerala-lottery-result/releases/latest',
+        'https://github.com/rahulpravi/kerala-lottery-result/releases/latest',
     };
   } catch {
     return null;

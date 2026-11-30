@@ -9,10 +9,10 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.rahulpravi14.klottery"
+      "bundleIdentifier": "com.rahulpravi.klottery"
     },
     "android": {
-      "package": "com.rahulpravi14.klottery",
+      "package": "com.rahulpravi.klottery",
       "adaptiveIcon": {
         "backgroundColor": "#0F766E",
         "foregroundImage": "./assets/android-icon-foreground.png",

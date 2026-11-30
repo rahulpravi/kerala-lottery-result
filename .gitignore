@@ -1,0 +1,15 @@
+# Python
+data-pipeline/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node / Expo
+mobile-app/node_modules/
+mobile-app/.expo/
+mobile-app/dist/
+mobile-app/android/
+mobile-app/ios/
+*.jks
+*.keystore
+.env*.local

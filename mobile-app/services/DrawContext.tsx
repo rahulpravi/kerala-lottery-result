@@ -68,7 +68,7 @@ export function DrawProvider({ children }: { children: React.ReactNode }) {
   const refresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      const fresh = await refreshLatestIndex();
+      const fresh = await refreshLatestIndex(true);
       setSelectedDraw(fresh.latest);
       setHistory(fresh.history ?? []);
       setError(null);

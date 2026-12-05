@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useCallback, useMemo } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
   Linking,
+  ListRenderItem,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -14,7 +15,54 @@ import { PrizeCard } from '../../components/PrizeCard';
 import { UpdateBanner } from '../../components/UpdateBanner';
 import { useDraws } from '../../services/DrawContext';
 import { useTheme } from '../../theme/ThemeContext';
-import { radius, spacing } from '../../theme/tokens';
+import { radius, spacing, ThemeColors } from '../../theme/tokens';
+import { DrawHistoryItem, PrizeTier } from '../../types/lottery';
+
+interface HistoryChipProps {
+  item: DrawHistoryItem;
+  active: boolean;
+  colors: ThemeColors;
+  onSelect: (item: DrawHistoryItem) => void;
+}
+
+const HistoryChip = React.memo(function HistoryChip({
+  item,
+  active,
+  colors,
+  onSelect,
+}: HistoryChipProps) {
+  return (
+    <Pressable
+      onPress={() => onSelect(item)}
+      style={[
+        styles.historyChip,
+        {
+          backgroundColor: active ? colors.primary : colors.surface,
+          borderColor: active ? colors.primary : colors.border,
+        },
+      ]}
+    >
+      <Text
+        style={[
+          styles.historyDate,
+          { color: active ? colors.primaryText : colors.text },
+        ]}
+      >
+        {item.drawDate}
+      </Text>
+      <Text
+        style={[
+          styles.historyCode,
+          {
+            color: active ? colors.primaryText : colors.textMuted,
+          },
+        ]}
+      >
+        {item.drawCode}
+      </Text>
+    </Pressable>
+  );
+});
 
 export default function ResultsScreen() {
   const { colors } = useTheme();
@@ -30,88 +78,84 @@ export default function ResultsScreen() {
     selectDraw,
   } = useDraws();
 
-  return (
-    <ScrollView
-      style={[styles.container, { backgroundColor: colors.background }]}
-      contentContainerStyle={styles.content}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          onRefresh={refresh}
-          tintColor={colors.primary}
-        />
-      }
-    >
-      {updateInfo && (
-        <UpdateBanner update={updateInfo} onDismiss={dismissUpdate} />
-      )}
+  const handleOpenPdf = useCallback(() => {
+    if (selectedDraw?.pdfUrl) {
+      Linking.openURL(selectedDraw.pdfUrl);
+    }
+  }, [selectedDraw?.pdfUrl]);
 
-      {history.length > 0 && (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.historyRow}
-        >
-          {history.map((item) => {
-            const active = selectedDraw?.drawDate === item.drawDate;
-            return (
-              <Pressable
-                key={item.drawDate}
-                onPress={() => selectDraw(item)}
-                style={[
-                  styles.historyChip,
-                  {
-                    backgroundColor: active ? colors.primary : colors.surface,
-                    borderColor: active ? colors.primary : colors.border,
-                  },
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.historyDate,
-                    { color: active ? colors.primaryText : colors.text },
-                  ]}
-                >
-                  {item.drawDate}
-                </Text>
-                <Text
-                  style={[
-                    styles.historyCode,
-                    {
-                      color: active ? colors.primaryText : colors.textMuted,
-                    },
-                  ]}
-                >
-                  {item.drawCode}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      )}
+  const renderHistoryItem = useCallback<ListRenderItem<DrawHistoryItem>>(
+    ({ item }) => (
+      <HistoryChip
+        item={item}
+        active={selectedDraw?.drawDate === item.drawDate}
+        colors={colors}
+        onSelect={selectDraw}
+      />
+    ),
+    [selectedDraw?.drawDate, colors, selectDraw]
+  );
 
-      {error && (
-        <View
-          style={[
-            styles.errorBanner,
-            { backgroundColor: colors.dangerSurface, borderColor: colors.danger },
-          ]}
-        >
-          <Text style={[styles.errorText, { color: colors.danger }]}>
-            {error}
-          </Text>
-        </View>
-      )}
+  const historyKeyExtractor = useCallback(
+    (item: DrawHistoryItem) => item.drawDate,
+    []
+  );
 
-      {loading && !selectedDraw ? (
-        <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color={colors.primary} />
-          <Text style={[styles.loadingText, { color: colors.textMuted }]}>
-            Loading latest draw...
-          </Text>
-        </View>
-      ) : selectedDraw ? (
-        <>
+  const renderPrizeItem = useCallback<ListRenderItem<PrizeTier>>(
+    ({ item }) => <PrizeCard prize={item} />,
+    []
+  );
+
+  const prizeKeyExtractor = useCallback(
+    (item: PrizeTier) => `${item.tier}-${item.amount}`,
+    []
+  );
+
+  const listHeader = useMemo(
+    () => (
+      <View>
+        {updateInfo && (
+          <UpdateBanner update={updateInfo} onDismiss={dismissUpdate} />
+        )}
+
+        {history.length > 0 && (
+          <FlatList
+            horizontal
+            data={history}
+            renderItem={renderHistoryItem}
+            keyExtractor={historyKeyExtractor}
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.historyRow}
+            initialNumToRender={7}
+            maxToRenderPerBatch={7}
+            removeClippedSubviews
+          />
+        )}
+
+        {error && (
+          <View
+            style={[
+              styles.errorBanner,
+              {
+                backgroundColor: colors.dangerSurface,
+                borderColor: colors.danger,
+              },
+            ]}
+          >
+            <Text style={[styles.errorText, { color: colors.danger }]}>
+              {error}
+            </Text>
+          </View>
+        )}
+
+        {loading && !selectedDraw ? (
+          <View style={styles.centerBox}>
+            <ActivityIndicator size="large" color={colors.primary} />
+            <Text style={[styles.loadingText, { color: colors.textMuted }]}>
+              Loading latest draw...
+            </Text>
+          </View>
+        ) : selectedDraw ? (
           <View
             style={[
               styles.drawHeaderCard,
@@ -128,7 +172,7 @@ export default function ResultsScreen() {
                 </Text>
               </View>
               <Pressable
-                onPress={() => Linking.openURL(selectedDraw.pdfUrl)}
+                onPress={handleOpenPdf}
                 style={[styles.pdfBtn, { borderColor: colors.primary }]}
               >
                 <Ionicons
@@ -142,24 +186,61 @@ export default function ResultsScreen() {
               </Pressable>
             </View>
           </View>
+        ) : (
+          <View style={styles.centerBox}>
+            <Text style={[styles.loadingText, { color: colors.textMuted }]}>
+              No results available yet. Pull down to retry.
+            </Text>
+          </View>
+        )}
+      </View>
+    ),
+    [
+      updateInfo,
+      dismissUpdate,
+      history,
+      renderHistoryItem,
+      historyKeyExtractor,
+      error,
+      colors,
+      loading,
+      selectedDraw,
+      handleOpenPdf,
+    ]
+  );
 
-          {selectedDraw.prizes.map((prize) => (
-            <PrizeCard key={`${prize.tier}-${prize.amount}`} prize={prize} />
-          ))}
+  const listFooter = useMemo(
+    () =>
+      selectedDraw ? (
+        <Text style={[styles.footerNote, { color: colors.textMuted }]}>
+          Unofficial result viewer. Always verify winning tickets against the
+          official Kerala Government Gazette.
+        </Text>
+      ) : undefined,
+    [selectedDraw, colors.textMuted]
+  );
 
-          <Text style={[styles.footerNote, { color: colors.textMuted }]}>
-            Unofficial result viewer. Always verify winning tickets against the
-            official Kerala Government Gazette.
-          </Text>
-        </>
-      ) : (
-        <View style={styles.centerBox}>
-          <Text style={[styles.loadingText, { color: colors.textMuted }]}>
-            No results available yet. Pull down to retry.
-          </Text>
-        </View>
-      )}
-    </ScrollView>
+  return (
+    <FlatList
+      style={[styles.container, { backgroundColor: colors.background }]}
+      contentContainerStyle={styles.content}
+      data={selectedDraw?.prizes ?? []}
+      renderItem={renderPrizeItem}
+      keyExtractor={prizeKeyExtractor}
+      ListHeaderComponent={listHeader}
+      ListFooterComponent={listFooter}
+      initialNumToRender={5}
+      maxToRenderPerBatch={4}
+      windowSize={5}
+      removeClippedSubviews
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={refresh}
+          tintColor={colors.primary}
+        />
+      }
+    />
   );
 }
 

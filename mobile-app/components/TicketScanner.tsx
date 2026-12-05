@@ -1,5 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AppState,
   Linking,
   Pressable,
   StyleSheet,
@@ -7,6 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useIsFocused } from '@react-navigation/native';
 import {
   BarcodeScanningResult,
   CameraView,
@@ -28,6 +30,8 @@ export function TicketScanner({
   onManualFallback,
 }: TicketScannerProps) {
   const { colors } = useTheme();
+  const isFocused = useIsFocused();
+  const [appState, setAppState] = useState<string>(AppState.currentState ?? 'active');
   const [permission, requestPermission] = useCameraPermissions();
   const [torchEnabled, setTorchEnabled] = useState(false);
   const [debugMode, setDebugMode] = useState(false);
@@ -39,6 +43,25 @@ export function TicketScanner({
   } | null>(null);
 
   const scanLockRef = useRef(false);
+  const isCameraActive = isFocused && appState === 'active';
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', setAppState);
+    return () => sub.remove();
+  }, []);
+
+  // Automatically turn off torch when leaving the tab or backgrounding the app
+  useEffect(() => {
+    if (!isCameraActive && torchEnabled) {
+      setTorchEnabled(false);
+    }
+  }, [isCameraActive, torchEnabled]);
+
+  useEffect(() => {
+    return () => {
+      setTorchEnabled(false);
+    };
+  }, []);
 
   const handleBarcodeScanned = (result: BarcodeScanningResult) => {
     if (scanLockRef.current) return;
@@ -71,7 +94,12 @@ export function TicketScanner({
 
   if (!permission) {
     return (
-      <View style={[styles.permissionBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      <View
+        style={[
+          styles.permissionBox,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}
+      >
         <Text style={[styles.permissionText, { color: colors.textSecondary }]}>
           Checking camera permission...
         </Text>
@@ -82,13 +110,19 @@ export function TicketScanner({
   if (!permission.granted) {
     const permanentlyDenied = !permission.canAskAgain;
     return (
-      <View style={[styles.permissionBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      <View
+        style={[
+          styles.permissionBox,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}
+      >
         <Ionicons name="camera-outline" size={36} color={colors.primary} />
         <Text style={[styles.permissionTitle, { color: colors.text }]}>
           Camera Access Required
         </Text>
         <Text style={[styles.permissionText, { color: colors.textSecondary }]}>
-          K Lottery uses your camera strictly on-device to scan Kerala Lottery ticket barcodes.
+          K Lottery uses your camera strictly on-device to scan Kerala Lottery
+          ticket barcodes.
         </Text>
         <View style={styles.permissionActions}>
           {permanentlyDenied ? (
@@ -96,7 +130,9 @@ export function TicketScanner({
               onPress={() => Linking.openSettings()}
               style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
             >
-              <Text style={[styles.primaryBtnText, { color: colors.primaryText }]}>
+              <Text
+                style={[styles.primaryBtnText, { color: colors.primaryText }]}
+              >
                 Open Settings
               </Text>
             </Pressable>
@@ -105,7 +141,9 @@ export function TicketScanner({
               onPress={requestPermission}
               style={[styles.primaryBtn, { backgroundColor: colors.primary }]}
             >
-              <Text style={[styles.primaryBtnText, { color: colors.primaryText }]}>
+              <Text
+                style={[styles.primaryBtnText, { color: colors.primaryText }]}
+              >
                 Grant Permission
               </Text>
             </Pressable>
@@ -126,42 +164,68 @@ export function TicketScanner({
   return (
     <View style={styles.wrapper}>
       <View style={styles.cameraContainer}>
-        <CameraView
-          style={styles.camera}
-          facing="back"
-          enableTorch={torchEnabled}
-          barcodeScannerSettings={{
-            barcodeTypes: ['code128', 'code39', 'itf14', 'ean13', 'qr', 'pdf417'],
-          }}
-          onBarcodeScanned={locked ? undefined : handleBarcodeScanned}
-        />
+        {isCameraActive ? (
+          <CameraView
+            style={styles.camera}
+            facing="back"
+            enableTorch={torchEnabled}
+            barcodeScannerSettings={{
+              barcodeTypes: [
+                'code128',
+                'code39',
+                'itf14',
+                'ean13',
+                'qr',
+                'pdf417',
+              ],
+            }}
+            onBarcodeScanned={locked ? undefined : handleBarcodeScanned}
+          />
+        ) : (
+          <View style={styles.pausedCamera}>
+            <Ionicons name="camera-outline" size={32} color="#94A3B8" />
+            <Text style={styles.pausedText}>Camera paused</Text>
+          </View>
+        )}
         <View style={styles.overlay} pointerEvents="none">
-          <View style={[styles.scanFrame, { borderColor: locked ? colors.success : '#FFFFFF' }]} />
+          <View
+            style={[
+              styles.scanFrame,
+              { borderColor: locked ? colors.success : '#FFFFFF' },
+            ]}
+          />
           <Text style={styles.overlayHint}>
             {locked ? 'Scan captured' : 'Align ticket barcode inside the frame'}
           </Text>
         </View>
 
-        <View style={styles.topControls}>
-          <Pressable
-            onPress={() => setTorchEnabled((prev) => !prev)}
-            style={styles.iconPill}
-          >
-            <Ionicons
-              name={torchEnabled ? 'flash' : 'flash-off'}
-              size={18}
-              color="#FFFFFF"
-            />
-            <Text style={styles.pillText}>{torchEnabled ? 'Torch On' : 'Torch Off'}</Text>
-          </Pressable>
-        </View>
+        {isCameraActive && (
+          <View style={styles.topControls}>
+            <Pressable
+              onPress={() => setTorchEnabled((prev) => !prev)}
+              style={styles.iconPill}
+            >
+              <Ionicons
+                name={torchEnabled ? 'flash' : 'flash-off'}
+                size={18}
+                color="#FFFFFF"
+              />
+              <Text style={styles.pillText}>
+                {torchEnabled ? 'Torch On' : 'Torch Off'}
+              </Text>
+            </Pressable>
+          </View>
+        )}
       </View>
 
       <View style={styles.bottomControls}>
         {locked && (
           <Pressable
             onPress={handleScanAgain}
-            style={[styles.primaryBtn, { backgroundColor: colors.primary, flex: 1 }]}
+            style={[
+              styles.primaryBtn,
+              { backgroundColor: colors.primary, flex: 1 },
+            ]}
           >
             <Ionicons name="refresh" size={16} color={colors.primaryText} />
             <Text style={[styles.primaryBtnText, { color: colors.primaryText }]}>
@@ -180,7 +244,12 @@ export function TicketScanner({
         </Pressable>
       </View>
 
-      <View style={[styles.debugRow, { borderColor: colors.border, backgroundColor: colors.surface }]}>
+      <View
+        style={[
+          styles.debugRow,
+          { borderColor: colors.border, backgroundColor: colors.surface },
+        ]}
+      >
         <Text style={[styles.debugLabel, { color: colors.textSecondary }]}>
           Barcode Debug Mode
         </Text>
@@ -199,7 +268,9 @@ export function TicketScanner({
               backgroundColor: lastRawScan.unrecognized
                 ? colors.warningSurface
                 : colors.surfaceElevated,
-              borderColor: lastRawScan.unrecognized ? colors.warning : colors.border,
+              borderColor: lastRawScan.unrecognized
+                ? colors.warning
+                : colors.border,
             },
           ]}
         >
@@ -213,7 +284,10 @@ export function TicketScanner({
               ? 'Unrecognized Barcode Format — Raw Payload'
               : 'Raw Barcode Debug Output'}
           </Text>
-          <Text style={[styles.debugMono, { color: colors.textSecondary }]} selectable>
+          <Text
+            style={[styles.debugMono, { color: colors.textSecondary }]}
+            selectable
+          >
             Type: {lastRawScan.type}
             {'\n'}
             Data: {lastRawScan.data}
@@ -237,6 +311,18 @@ const styles = StyleSheet.create({
   },
   camera: {
     flex: 1,
+  },
+  pausedCamera: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: '#0F172A',
+  },
+  pausedText: {
+    color: '#94A3B8',
+    fontSize: 13,
+    fontWeight: '600',
   },
   overlay: {
     ...StyleSheet.absoluteFill,

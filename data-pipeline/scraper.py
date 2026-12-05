@@ -1,11 +1,13 @@
-"""Automated scraper for official Kerala State Lottery PDFs (LOTIS primary + fallback)."""
+"""Automated scraper & multi-day backfill for official Kerala State Lottery PDFs."""
 
 from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin
@@ -27,7 +29,10 @@ LATEST_JSON_PATH = PUBLIC_DIR / "latest.json"
 
 REQUEST_TIMEOUT = 25
 MAX_RETRIES = 3
+MAX_PORTAL_ROWS = 10
 MAX_HISTORY_ITEMS = 30
+
+ROW_DATE_RE = re.compile(r"\b(\d{2})[/\-.](\d{2})[/\-.](\d{4})\b")
 
 USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -71,63 +76,47 @@ def _fetch_with_retries(url: str, max_retries: int = MAX_RETRIES) -> requests.Re
     raise RuntimeError(f"Failed to fetch {url} after {max_retries} attempts: {last_exc}")
 
 
-def _extract_pdf_links(html: str, base_url: str) -> list[str]:
-    """Find candidate PDF result URLs from an official lottery listing page."""
+def _parse_row_date(text: str) -> str | None:
+    """Extract DD/MM/YYYY date from a table row and return YYYY-MM-DD."""
+    m = ROW_DATE_RE.search(text)
+    if not m:
+        return None
+    day, month, year = m.groups()
+    try:
+        return datetime(int(year), int(month), int(day)).strftime("%Y-%m-%d")
+    except ValueError:
+        return None
+
+
+def _extract_portal_rows(html: str, base_url: str, limit: int = MAX_PORTAL_ROWS) -> list[tuple[str | None, str]]:
+    """Extract up to `limit` unique (draw_date_hint, pdf_url) pairs from portal HTML."""
     soup = BeautifulSoup(html, "html.parser")
-    links: list[str] = []
+    rows: list[tuple[str | None, str]] = []
+    seen_urls: set[str] = set()
 
-    for anchor in soup.find_all("a", href=True):
-        href = str(anchor["href"]).strip()
-        text = anchor.get_text(" ", strip=True).lower()
-        lower_href = href.lower()
+    for tr in soup.select("table tr"):
+        anchors = tr.find_all("a", href=True)
+        if not anchors:
+            continue
 
-        if ".pdf" in lower_href or "view" in lower_href or "download" in text or "pdf" in text:
-            full_url = urljoin(base_url, href)
-            if full_url not in links and full_url.startswith(("http://", "https://")):
-                links.append(full_url)
+        row_text = tr.get_text(" ", strip=True)
+        date_hint = _parse_row_date(row_text)
 
-    return links
+        for anchor in anchors:
+            href = str(anchor["href"]).strip()
+            link_text = anchor.get_text(" ", strip=True).lower()
+            lower_href = href.lower()
+            if ".pdf" in lower_href or "view" in lower_href or "download" in link_text or "view" in link_text:
+                full_url = urljoin(base_url, href)
+                if full_url.startswith(("http://", "https://")) and full_url not in seen_urls:
+                    seen_urls.add(full_url)
+                    rows.append((date_hint, full_url))
+                    break
 
+        if len(rows) >= limit:
+            break
 
-def _discover_and_parse_latest() -> dict[str, Any] | None:
-    """Try primary LOTIS portal, then secondary portal, returning a validated draw dict."""
-    for portal_url in (PRIMARY_URL, SECONDARY_URL):
-        try:
-            logger.info("Checking portal: %s", portal_url)
-            page_resp = _fetch_with_retries(portal_url)
-            pdf_links = _extract_pdf_links(page_resp.text, portal_url)
-
-            if not pdf_links:
-                logger.warning("No PDF links discovered on %s", portal_url)
-                continue
-
-            for pdf_url in pdf_links[:5]:
-                try:
-                    logger.info("Fetching PDF: %s", pdf_url)
-                    pdf_resp = _fetch_with_retries(pdf_url)
-                    content_type = pdf_resp.headers.get("Content-Type", "").lower()
-                    if "pdf" not in content_type and not pdf_resp.content.startswith(b"%PDF"):
-                        logger.debug("Skipping non-PDF response at %s", pdf_url)
-                        continue
-
-                    parsed = parse_pdf_bytes(pdf_resp.content, pdf_url=pdf_url)
-                    validate_draw_result(parsed)
-                    logger.info(
-                        "Parsed draw %s (%s) for %s with %d prize tiers.",
-                        parsed["drawCode"],
-                        parsed["lotteryName"],
-                        parsed["drawDate"],
-                        len(parsed["prizes"]),
-                    )
-                    return parsed
-                except SchemaValidationError as val_err:
-                    logger.warning("Validation failed for %s: %s", pdf_url, val_err)
-                except Exception as pdf_err:
-                    logger.warning("Failed to process PDF %s: %s", pdf_url, pdf_err)
-        except Exception as portal_err:
-            logger.warning("Portal %s unavailable: %s", portal_url, portal_err)
-
-    return None
+    return rows
 
 
 def _draw_payload_changed(existing: dict[str, Any], incoming: dict[str, Any]) -> bool:
@@ -137,54 +126,106 @@ def _draw_payload_changed(existing: dict[str, Any], incoming: dict[str, Any]) ->
     return existing_cmp != incoming_cmp
 
 
-def _build_history_index() -> list[dict[str, str]]:
-    """Build sorted 30-day history index from existing results/YYYY-MM-DD.json files."""
-    if not RESULTS_DIR.exists():
-        return []
-
-    entries: list[dict[str, str]] = []
-    for json_file in sorted(RESULTS_DIR.glob("*.json"), reverse=True):
-        try:
-            data = json.loads(json_file.read_text(encoding="utf-8"))
-            entries.append(
-                {
-                    "drawDate": data["drawDate"],
-                    "drawCode": data["drawCode"],
-                    "lotteryName": data["lotteryName"],
-                    "file": f"results/{json_file.name}",
-                }
-            )
-        except Exception as exc:
-            logger.warning("Skipping unreadable result file %s: %s", json_file.name, exc)
-
-    entries.sort(key=lambda item: item["drawDate"], reverse=True)
-    return entries[:MAX_HISTORY_ITEMS]
-
-
-def save_draw_idempotently(draw_data: dict[str, Any]) -> bool:
-    """Write daily result JSON and latest.json only if content changed."""
+def _write_draw_if_needed(draw_data: dict[str, Any]) -> bool:
+    """Atomically write results/YYYY-MM-DD.json if missing or changed."""
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     draw_file = RESULTS_DIR / f"{draw_data['drawDate']}.json"
 
-    changed = True
     if draw_file.exists():
         try:
             existing = json.loads(draw_file.read_text(encoding="utf-8"))
-            changed = _draw_payload_changed(existing, draw_data)
+            if not _draw_payload_changed(existing, draw_data):
+                logger.debug("No changes for %s; skipping write.", draw_file.name)
+                return False
         except Exception:
-            changed = True
+            pass
 
-    if changed:
-        tmp_draw = draw_file.with_suffix(".json.tmp")
-        tmp_draw.write_text(json.dumps(draw_data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        tmp_draw.replace(draw_file)
-        logger.info("Updated %s", draw_file)
-    else:
-        logger.info("No changes detected for %s; skipping write.", draw_file.name)
+    tmp_draw = draw_file.with_suffix(".json.tmp")
+    tmp_draw.write_text(json.dumps(draw_data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp_draw.replace(draw_file)
+    logger.info("Saved %s (%s %s)", draw_file.name, draw_data["lotteryName"], draw_data["drawCode"])
+    return True
 
-    history = _build_history_index()
+
+def _backfill_from_portals() -> int:
+    """Fetch and backfill any missing draws from the latest 10 portal rows."""
+    saved_count = 0
+
+    for portal_url in (PRIMARY_URL, SECONDARY_URL):
+        try:
+            logger.info("Checking portal: %s", portal_url)
+            page_resp = _fetch_with_retries(portal_url)
+            rows = _extract_portal_rows(page_resp.text, portal_url, limit=MAX_PORTAL_ROWS)
+
+            if not rows:
+                logger.info("No direct result rows found on %s; trying next portal.", portal_url)
+                continue
+
+            logger.info("Found %d candidate rows on %s.", len(rows), portal_url)
+
+            for idx, (date_hint, pdf_url) in enumerate(rows, start=1):
+                if date_hint and (RESULTS_DIR / f"{date_hint}.json").exists():
+                    logger.debug("Row %d (%s) already exists locally; skipping.", idx, date_hint)
+                    continue
+
+                try:
+                    logger.info("Row %d/%d fetching PDF (%s): %s", idx, len(rows), date_hint or "unknown date", pdf_url)
+                    pdf_resp = _fetch_with_retries(pdf_url)
+                    content_type = pdf_resp.headers.get("Content-Type", "").lower()
+                    if "pdf" not in content_type and not pdf_resp.content.startswith(b"%PDF"):
+                        logger.warning("Row %d (%s) did not return a PDF (Content-Type=%s); skipping.", idx, pdf_url, content_type)
+                        continue
+
+                    parsed = parse_pdf_bytes(pdf_resp.content, pdf_url=pdf_url)
+                    validate_draw_result(parsed)
+                    if _write_draw_if_needed(parsed):
+                        saved_count += 1
+                except SchemaValidationError as val_err:
+                    logger.error("Row %d (%s) schema validation failed: %s", idx, pdf_url, val_err)
+                except Exception as row_err:
+                    logger.error("Row %d (%s) failed: %s", idx, pdf_url, row_err)
+
+            # Stop after the first portal that provided actual result rows
+            break
+        except Exception as portal_err:
+            logger.warning("Portal %s unavailable: %s", portal_url, portal_err)
+
+    return saved_count
+
+
+def rebuild_latest_index() -> bool:
+    """Scan all valid results/*.json files, sort by drawDate desc, and update latest.json."""
+    if not RESULTS_DIR.exists():
+        logger.warning("Results directory %s does not exist; skipping latest.json.", RESULTS_DIR)
+        return False
+
+    valid_draws: list[dict[str, Any]] = []
+    for json_file in RESULTS_DIR.glob("*.json"):
+        try:
+            data = json.loads(json_file.read_text(encoding="utf-8"))
+            validate_draw_result(data)
+            valid_draws.append(data)
+        except Exception as exc:
+            logger.warning("Skipping invalid result file %s: %s", json_file.name, exc)
+
+    if not valid_draws:
+        logger.warning("No valid draw JSON files found in %s.", RESULTS_DIR)
+        return False
+
+    valid_draws.sort(key=lambda d: d["drawDate"], reverse=True)
+    newest_draw = valid_draws[0]
+    history = [
+        {
+            "drawDate": d["drawDate"],
+            "drawCode": d["drawCode"],
+            "lotteryName": d["lotteryName"],
+            "file": f"results/{d['drawDate']}.json",
+        }
+        for d in valid_draws[:MAX_HISTORY_ITEMS]
+    ]
+
     latest_payload = {
-        "latest": draw_data,
+        "latest": newest_draw,
         "history": history,
     }
     validate_latest_index(latest_payload)
@@ -194,7 +235,7 @@ def save_draw_idempotently(draw_data: dict[str, Any]) -> bool:
         try:
             existing_latest = json.loads(LATEST_JSON_PATH.read_text(encoding="utf-8"))
             if (
-                not _draw_payload_changed(existing_latest.get("latest", {}), draw_data)
+                not _draw_payload_changed(existing_latest.get("latest", {}), newest_draw)
                 and existing_latest.get("history") == history
             ):
                 latest_changed = False
@@ -208,18 +249,14 @@ def save_draw_idempotently(draw_data: dict[str, Any]) -> bool:
             encoding="utf-8",
         )
         tmp_latest.replace(LATEST_JSON_PATH)
-        logger.info("Updated %s", LATEST_JSON_PATH)
+        logger.info("Updated %s (latest=%s, history=%d draws)", LATEST_JSON_PATH.name, newest_draw["drawDate"], len(history))
 
-    return changed or latest_changed
+    return latest_changed
 
 
 def main() -> int:
-    draw_data = _discover_and_parse_latest()
-    if draw_data is None:
-        logger.warning("No new valid lottery result could be fetched; keeping existing files intact.")
-        return 0
-
-    save_draw_idempotently(draw_data)
+    _backfill_from_portals()
+    rebuild_latest_index()
     return 0
 
 

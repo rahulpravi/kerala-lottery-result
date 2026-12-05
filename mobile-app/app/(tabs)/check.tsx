@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   Linking,
   Pressable,
@@ -23,13 +23,34 @@ export default function CheckScreen() {
 
   const matchResult = useMemo(() => {
     if (!selectedDraw || !query.trim()) return null;
-    return matchTicketAgainstDraw(query, selectedDraw);
+    const raw = matchTicketAgainstDraw(query, selectedDraw);
+    return {
+      ...raw,
+      formattedMatches: raw.matches.map((m) => ({
+        ...m,
+        formattedAmount: formatINR(m.amount),
+      })),
+    };
   }, [query, selectedDraw]);
 
-  const handleTicketDetected = (ticket: string) => {
+  const handleTicketDetected = useCallback((ticket: string) => {
     setQuery(ticket);
     setScannerOpen(false);
-  };
+  }, []);
+
+  const handleClear = useCallback(() => {
+    setQuery('');
+  }, []);
+
+  const handleManualFallback = useCallback(() => {
+    setScannerOpen(false);
+  }, []);
+
+  const handleOpenPdf = useCallback(() => {
+    if (selectedDraw?.pdfUrl) {
+      Linking.openURL(selectedDraw.pdfUrl);
+    }
+  }, [selectedDraw?.pdfUrl]);
 
   return (
     <ScrollView
@@ -109,13 +130,13 @@ export default function CheckScreen() {
       {scannerOpen ? (
         <TicketScanner
           onTicketDetected={handleTicketDetected}
-          onManualFallback={() => setScannerOpen(false)}
+          onManualFallback={handleManualFallback}
         />
       ) : (
         <SearchBar
           value={query}
           onChangeText={setQuery}
-          onClear={() => setQuery('')}
+          onClear={handleClear}
         />
       )}
 
@@ -162,7 +183,7 @@ export default function CheckScreen() {
                 </Text>
               </View>
 
-              {matchResult.matches.map((m, idx) => (
+              {matchResult.formattedMatches.map((m, idx) => (
                 <View
                   key={`${m.tier}-${m.matchedNumber}-${idx}`}
                   style={[styles.matchRow, { borderTopColor: colors.border }]}
@@ -181,7 +202,7 @@ export default function CheckScreen() {
                     </Text>
                   </View>
                   <Text style={[styles.matchAmount, { color: colors.success }]}>
-                    {formatINR(m.amount)}
+                    {m.formattedAmount}
                   </Text>
                 </View>
               ))}
@@ -193,7 +214,7 @@ export default function CheckScreen() {
 
               {selectedDraw?.pdfUrl && (
                 <Pressable
-                  onPress={() => Linking.openURL(selectedDraw.pdfUrl)}
+                  onPress={handleOpenPdf}
                   style={[styles.pdfLinkBtn, { borderColor: colors.success }]}
                 >
                   <Text style={[styles.pdfLinkText, { color: colors.success }]}>

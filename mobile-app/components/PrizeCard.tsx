@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { formatINR } from '../services/matcher';
 import { useTheme } from '../theme/ThemeContext';
@@ -10,9 +10,13 @@ interface PrizeCardProps {
   highlight?: boolean;
 }
 
-export function PrizeCard({ prize, highlight = false }: PrizeCardProps) {
+export const PrizeCard = React.memo(function PrizeCard({
+  prize,
+  highlight = false,
+}: PrizeCardProps) {
   const { colors } = useTheme();
   const isFourDigitGrid = prize.matchType === 'last4';
+  const formattedAmount = useMemo(() => formatINR(prize.amount), [prize.amount]);
 
   return (
     <View
@@ -42,7 +46,7 @@ export function PrizeCard({ prize, highlight = false }: PrizeCardProps) {
             { color: highlight ? colors.primary : colors.text },
           ]}
         >
-          {formatINR(prize.amount)}
+          {formattedAmount}
         </Text>
       </View>
 
@@ -81,7 +85,7 @@ export function PrizeCard({ prize, highlight = false }: PrizeCardProps) {
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {

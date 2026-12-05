@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-import fitz
+import pymupdf as fitz
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -124,6 +124,27 @@ def test_parse_pdf_bytes_roundtrip() -> None:
     validate_draw_result(result)
     assert result["drawCode"] == "SM-83"
     assert result["prizes"][0]["numbers"] == ["MD 870197"]
+
+
+def test_parse_abbreviated_cons_prize() -> None:
+    text = """
+DHANALEKSHMI LOTTERY NO.DL-80th DRAW held on:- 02/12/2026
+1st Prize Rs :10000000/-
+1) DX 936197 (KOLLAM)
+Cons Prize-Rs :5000/-
+DN 936197 DO 936197 DP 936197
+2nd Prize Rs :3000000/-
+1) DS 968421 (IDUKKI)
+"""
+    result = parse_lottery_text(
+        text,
+        pdf_url="https://result.keralalotteries.com/viewlotisresult.php?drawserial=75457",
+    )
+    validate_draw_result(result)
+    tiers = {p["tier"]: p for p in result["prizes"]}
+    assert tiers["1st Prize"]["numbers"] == ["DX 936197"]
+    assert tiers["Consolation Prize"]["amount"] == 5000
+    assert tiers["Consolation Prize"]["numbers"] == ["DN 936197", "DO 936197", "DP 936197"]
 
 
 def test_schema_validation_rejects_invalid_payloads() -> None:

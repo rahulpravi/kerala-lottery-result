@@ -7,6 +7,8 @@ export const DATA_BASE_URL =
   'https://rahulpravi.github.io/kerala-lottery-result';
 
 const LATEST_CACHE_KEY = 'klottery:latest_index';
+const LAST_FETCH_TS_KEY = 'klottery:latest_fetched_at';
+const CACHE_TTL_MS = 60_000;
 const drawCacheKey = (drawDate: string) => `klottery:draw:${drawDate}`;
 
 async function fetchJson<T>(url: string, timeoutMs = 12000): Promise<T> {
@@ -41,17 +43,37 @@ export async function getCachedLatestIndex(): Promise<LatestIndex | null> {
   return __DEV__ ? MOCK_LATEST_INDEX : null;
 }
 
-export async function refreshLatestIndex(): Promise<LatestIndex> {
+export async function refreshLatestIndex(force = false): Promise<LatestIndex> {
+  if (!force) {
+    try {
+      const [tsRaw, cachedRaw] = await Promise.all([
+        AsyncStorage.getItem(LAST_FETCH_TS_KEY),
+        AsyncStorage.getItem(LATEST_CACHE_KEY),
+      ]);
+      if (tsRaw && cachedRaw) {
+        const ageMs = Date.now() - Number(tsRaw);
+        if (!Number.isNaN(ageMs) && ageMs >= 0 && ageMs < CACHE_TTL_MS) {
+          return JSON.parse(cachedRaw) as LatestIndex;
+        }
+      }
+    } catch {
+      // Ignore cache read errors and proceed to network fetch
+    }
+  }
+
   try {
     const data = await fetchJson<LatestIndex>(`${DATA_BASE_URL}/latest.json`);
     if (!data?.latest?.drawDate || !Array.isArray(data.latest.prizes)) {
       throw new Error('Invalid latest.json payload');
     }
-    await AsyncStorage.setItem(LATEST_CACHE_KEY, JSON.stringify(data));
-    await AsyncStorage.setItem(
-      drawCacheKey(data.latest.drawDate),
-      JSON.stringify(data.latest)
-    );
+    await Promise.all([
+      AsyncStorage.setItem(LATEST_CACHE_KEY, JSON.stringify(data)),
+      AsyncStorage.setItem(LAST_FETCH_TS_KEY, String(Date.now())),
+      AsyncStorage.setItem(
+        drawCacheKey(data.latest.drawDate),
+        JSON.stringify(data.latest)
+      ),
+    ]);
     return data;
   } catch (error) {
     if (__DEV__) {

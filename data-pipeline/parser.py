@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-import fitz  # PyMuPDF
+import pymupdf as fitz  # PyMuPDF
 
 # Header patterns seen across weekly & bumper Kerala Lottery PDFs
 HEADER_DRAW_RE = re.compile(
@@ -16,9 +16,9 @@ HEADER_DRAW_RE = re.compile(
 FALLBACK_CODE_RE = re.compile(r"\b([A-Z]{2,4}-\d{1,4})\b")
 DATE_RE = re.compile(r"(\d{2})[/\-.](\d{2})[/\-.](\d{4})")
 
-# Prize tier header pattern: e.g. "1st Prize Rs :10000000/-", "Consolation Prize - ₹ 5,000/-"
+# Prize tier header pattern: e.g. "1st Prize Rs :10000000/-", "Consolation Prize - ₹ 5,000/-", "Cons Prize-Rs :5000/-"
 PRIZE_HEADER_RE = re.compile(
-    r"(Consolation\s+Prize|\d+(?:st|nd|rd|th)\s+Prize)\s*[-–:]?\s*(?:Rs\.?|₹)?\s*:?\s*([\d,]+)\s*/?-?",
+    r"((?:Consolation|Cons\.?)\s+Prize|\d+(?:st|nd|rd|th)\s+Prize)\s*[-–:]?\s*(?:Rs\.?|₹)?\s*:?\s*([\d,]+)\s*/?-?",
     re.IGNORECASE,
 )
 
@@ -41,7 +41,9 @@ def _normalize_tier_name(raw_tier: str) -> str:
     parts = raw_tier.strip().split()
     normalized = []
     for part in parts:
-        if re.match(r"^\d+(st|nd|rd|th)$", part, re.IGNORECASE):
+        if re.match(r"^cons\.?$", part, re.IGNORECASE):
+            normalized.append("Consolation")
+        elif re.match(r"^\d+(st|nd|rd|th)$", part, re.IGNORECASE):
             normalized.append(part.lower())
         else:
             normalized.append(part.capitalize())

@@ -6,10 +6,30 @@ export const DATA_BASE_URL =
   process.env.EXPO_PUBLIC_DATA_BASE_URL ??
   'https://rahulpravi.github.io/kerala-lottery-result';
 
+export const MAX_RETENTION_DRAWS = 7;
+
 const LATEST_CACHE_KEY = 'klottery:latest_index';
 const LAST_FETCH_TS_KEY = 'klottery:latest_fetched_at';
+const DRAW_CACHE_PREFIX = 'klottery:draw:';
 const CACHE_TTL_MS = 60_000;
-const drawCacheKey = (drawDate: string) => `klottery:draw:${drawDate}`;
+const drawCacheKey = (drawDate: string) => `${DRAW_CACHE_PREFIX}${drawDate}`;
+
+export async function pruneOldDrawCache(validDates: string[]): Promise<void> {
+  try {
+    const keepSet = new Set(validDates.slice(0, MAX_RETENTION_DRAWS));
+    const allKeys = await AsyncStorage.getAllKeys();
+    const staleKeys = allKeys.filter((key) => {
+      if (!key.startsWith(DRAW_CACHE_PREFIX)) return false;
+      const drawDate = key.slice(DRAW_CACHE_PREFIX.length);
+      return !keepSet.has(drawDate);
+    });
+    if (staleKeys.length > 0) {
+      await AsyncStorage.multiRemove(staleKeys);
+    }
+  } catch {
+    // Non-critical cleanup; never block UI or touch unrelated keys
+  }
+}
 
 async function fetchJson<T>(url: string, timeoutMs = 12000): Promise<T> {
   const controller = new AbortController();
@@ -74,6 +94,11 @@ export async function refreshLatestIndex(force = false): Promise<LatestIndex> {
         JSON.stringify(data.latest)
       ),
     ]);
+    const validDates = [
+      data.latest.drawDate,
+      ...(data.history ?? []).map((item) => item.drawDate),
+    ];
+    await pruneOldDrawCache(validDates);
     return data;
   } catch (error) {
     if (__DEV__) {

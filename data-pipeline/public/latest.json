@@ -464,6 +464,12 @@
       "file": "results/2026-12-03.json"
     },
     {
+      "drawDate": "2026-12-02",
+      "drawCode": "DL-80",
+      "lotteryName": "DHANALEKSHMI",
+      "file": "results/2026-12-02.json"
+    },
+    {
       "drawDate": "2026-12-01",
       "drawCode": "SS-548",
       "lotteryName": "STHREE-SAKTHI",
@@ -480,6 +486,12 @@
       "drawCode": "SM-83",
       "lotteryName": "SAMRUDHI",
       "file": "results/2026-11-29.json"
+    },
+    {
+      "drawDate": "2026-11-28",
+      "drawCode": "BR-112",
+      "lotteryName": "POOJA BUMPER",
+      "file": "results/2026-11-28.json"
     }
   ]
 }

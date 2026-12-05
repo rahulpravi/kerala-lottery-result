@@ -29,8 +29,7 @@ LATEST_JSON_PATH = PUBLIC_DIR / "latest.json"
 
 REQUEST_TIMEOUT = 25
 MAX_RETRIES = 3
-MAX_PORTAL_ROWS = 10
-MAX_HISTORY_ITEMS = 30
+MAX_RETENTION_DRAWS = 7
 
 ROW_DATE_RE = re.compile(r"\b(\d{2})[/\-.](\d{2})[/\-.](\d{4})\b")
 
@@ -88,7 +87,7 @@ def _parse_row_date(text: str) -> str | None:
         return None
 
 
-def _extract_portal_rows(html: str, base_url: str, limit: int = MAX_PORTAL_ROWS) -> list[tuple[str | None, str]]:
+def _extract_portal_rows(html: str, base_url: str, limit: int = MAX_RETENTION_DRAWS) -> list[tuple[str | None, str]]:
     """Extract up to `limit` unique (draw_date_hint, pdf_url) pairs from portal HTML."""
     soup = BeautifulSoup(html, "html.parser")
     rows: list[tuple[str | None, str]] = []
@@ -155,7 +154,7 @@ def _backfill_from_portals() -> int:
         try:
             logger.info("Checking portal: %s", portal_url)
             page_resp = _fetch_with_retries(portal_url)
-            rows = _extract_portal_rows(page_resp.text, portal_url, limit=MAX_PORTAL_ROWS)
+            rows = _extract_portal_rows(page_resp.text, portal_url, limit=MAX_RETENTION_DRAWS)
 
             if not rows:
                 logger.info("No direct result rows found on %s; trying next portal.", portal_url)
@@ -194,25 +193,37 @@ def _backfill_from_portals() -> int:
 
 
 def rebuild_latest_index() -> bool:
-    """Scan all valid results/*.json files, sort by drawDate desc, and update latest.json."""
+    """Scan all valid results/*.json files, prune beyond MAX_RETENTION_DRAWS, and update latest.json."""
     if not RESULTS_DIR.exists():
         logger.warning("Results directory %s does not exist; skipping latest.json.", RESULTS_DIR)
         return False
 
-    valid_draws: list[dict[str, Any]] = []
+    valid_entries: list[tuple[Path, dict[str, Any]]] = []
     for json_file in RESULTS_DIR.glob("*.json"):
         try:
             data = json.loads(json_file.read_text(encoding="utf-8"))
             validate_draw_result(data)
-            valid_draws.append(data)
+            valid_entries.append((json_file, data))
         except Exception as exc:
             logger.warning("Skipping invalid result file %s: %s", json_file.name, exc)
 
-    if not valid_draws:
+    if not valid_entries:
         logger.warning("No valid draw JSON files found in %s.", RESULTS_DIR)
         return False
 
-    valid_draws.sort(key=lambda d: d["drawDate"], reverse=True)
+    valid_entries.sort(key=lambda pair: pair[1]["drawDate"], reverse=True)
+
+    # Prune draws older than the latest MAX_RETENTION_DRAWS
+    retained_entries = valid_entries[:MAX_RETENTION_DRAWS]
+    stale_entries = valid_entries[MAX_RETENTION_DRAWS:]
+    for stale_file, stale_data in stale_entries:
+        try:
+            stale_file.unlink()
+            logger.info("Deleted old result file %s (%s)", stale_file.name, stale_data["drawDate"])
+        except OSError as exc:
+            logger.warning("Failed to delete old result file %s: %s", stale_file.name, exc)
+
+    valid_draws = [data for _, data in retained_entries]
     newest_draw = valid_draws[0]
     history = [
         {
@@ -221,7 +232,7 @@ def rebuild_latest_index() -> bool:
             "lotteryName": d["lotteryName"],
             "file": f"results/{d['drawDate']}.json",
         }
-        for d in valid_draws[:MAX_HISTORY_ITEMS]
+        for d in valid_draws
     ]
 
     latest_payload = {

@@ -13,6 +13,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { PrizeCard } from '../../components/PrizeCard';
 import { UpdateBanner } from '../../components/UpdateBanner';
+import { MAX_RETENTION_DRAWS } from '../../services/api';
 import { useDraws } from '../../services/DrawContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { radius, spacing, ThemeColors } from '../../theme/tokens';
@@ -111,6 +112,11 @@ export default function ResultsScreen() {
     []
   );
 
+  const visibleHistory = useMemo(
+    () => history.slice(0, MAX_RETENTION_DRAWS),
+    [history]
+  );
+
   const listHeader = useMemo(
     () => (
       <View>
@@ -118,10 +124,10 @@ export default function ResultsScreen() {
           <UpdateBanner update={updateInfo} onDismiss={dismissUpdate} />
         )}
 
-        {history.length > 0 && (
+        {visibleHistory.length > 0 && (
           <FlatList
             horizontal
-            data={history}
+            data={visibleHistory}
             renderItem={renderHistoryItem}
             keyExtractor={historyKeyExtractor}
             showsHorizontalScrollIndicator={false}
@@ -198,7 +204,7 @@ export default function ResultsScreen() {
     [
       updateInfo,
       dismissUpdate,
-      history,
+      visibleHistory,
       renderHistoryItem,
       historyKeyExtractor,
       error,

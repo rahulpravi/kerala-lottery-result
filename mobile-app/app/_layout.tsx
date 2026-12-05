@@ -1,12 +1,33 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Stack } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { ErrorBoundary } from '../components/ErrorBoundary';
-import { DrawProvider } from '../services/DrawContext';
+import { DrawProvider, useDraws } from '../services/DrawContext';
 import { ThemeProvider, useTheme } from '../theme/ThemeContext';
+
+SplashScreen.preventAutoHideAsync().catch(() => {});
 
 function RootNavigator() {
   const { resolvedScheme, colors } = useTheme();
+  const { loading } = useDraws();
+  const hiddenRef = useRef(false);
+
+  useEffect(() => {
+    const hideSplash = () => {
+      if (hiddenRef.current) return;
+      hiddenRef.current = true;
+      SplashScreen.hideAsync().catch(() => {});
+    };
+
+    if (!loading) {
+      hideSplash();
+      return;
+    }
+
+    const fallbackTimer = setTimeout(hideSplash, 1500);
+    return () => clearTimeout(fallbackTimer);
+  }, [loading]);
 
   return (
     <>

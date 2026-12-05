@@ -7,11 +7,7 @@
     "orientation": "portrait",
     "jsEngine": "hermes",
     "icon": "./assets/icon.png",
-    "splash": {
-      "image": "./assets/splash-icon.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#104228"
-    },
+    "backgroundColor": "#104228",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
@@ -47,7 +43,20 @@
           }
         }
       ],
-      "./plugins/withSmallApk"
+      "./plugins/withSmallApk",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 220,
+          "resizeMode": "contain",
+          "backgroundColor": "#104228",
+          "dark": {
+            "image": "./assets/splash-icon.png",
+            "backgroundColor": "#104228"
+          }
+        }
+      ]
     ],
     "web": {
       "favicon": "./assets/favicon.png"

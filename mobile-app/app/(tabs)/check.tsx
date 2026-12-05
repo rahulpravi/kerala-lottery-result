@@ -1,6 +1,9 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
+  FlatList,
   Linking,
+  ListRenderItem,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,16 +13,127 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { SearchBar } from '../../components/SearchBar';
 import { TicketScanner } from '../../components/TicketScanner';
+import { MAX_RETENTION_DRAWS } from '../../services/api';
 import { useDraws } from '../../services/DrawContext';
-import { formatINR, matchTicketAgainstDraw } from '../../services/matcher';
+import {
+  formatINR,
+  matchTicketAgainstDraw,
+  normalizeTicketInput,
+} from '../../services/matcher';
 import { useTheme } from '../../theme/ThemeContext';
-import { radius, spacing } from '../../theme/tokens';
+import { radius, spacing, ThemeColors } from '../../theme/tokens';
+import { DrawHistoryItem, DrawResult } from '../../types/lottery';
+
+const MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+];
+
+function formatShortDate(isoDate: string): string {
+  const parts = isoDate.split('-');
+  if (parts.length !== 3) return isoDate;
+  const monthIdx = parseInt(parts[1], 10) - 1;
+  const month = MONTHS[monthIdx] ?? parts[1];
+  return `${parts[2]} ${month}`;
+}
+
+function formatFullDate(isoDate: string): string {
+  const parts = isoDate.split('-');
+  if (parts.length !== 3) return isoDate;
+  const monthIdx = parseInt(parts[1], 10) - 1;
+  const month = MONTHS[monthIdx] ?? parts[1];
+  return `${parts[2]} ${month} ${parts[0]}`;
+}
+
+function hasSeriesMismatch(rawQuery: string, draw: DrawResult | null): boolean {
+  if (!draw) return false;
+  const compact = normalizeTicketInput(rawQuery);
+  const m = compact.match(/^([A-Z]{2})\d{6}$/);
+  if (!m) return false;
+
+  const inputSeries = m[1];
+  const knownSeries = new Set<string>();
+  const knownFirstLetters = new Set<string>();
+
+  for (const prize of draw.prizes) {
+    if (prize.matchType !== 'full') continue;
+    for (const num of prize.numbers) {
+      const norm = normalizeTicketInput(num);
+      const pm = norm.match(/^([A-Z]{2})\d{6}$/);
+      if (pm) {
+        knownSeries.add(pm[1]);
+        knownFirstLetters.add(pm[1][0]);
+      }
+    }
+  }
+
+  if (knownFirstLetters.size === 0) return false;
+  if (knownSeries.has(inputSeries)) return false;
+  return !knownFirstLetters.has(inputSeries[0]);
+}
+
+interface DrawChipProps {
+  item: DrawHistoryItem;
+  isLatest: boolean;
+  active: boolean;
+  colors: ThemeColors;
+  onSelect: (item: DrawHistoryItem) => void;
+}
+
+const DrawSelectorChip = React.memo(function DrawSelectorChip({
+  item,
+  isLatest,
+  active,
+  colors,
+  onSelect,
+}: DrawChipProps) {
+  const label = isLatest
+    ? `Latest · ${item.drawCode}`
+    : `${formatShortDate(item.drawDate)} · ${item.drawCode}`;
+
+  return (
+    <Pressable
+      onPress={() => onSelect(item)}
+      style={[
+        styles.chip,
+        {
+          backgroundColor: active ? colors.primary : colors.surface,
+          borderColor: active ? colors.primary : colors.border,
+        },
+      ]}
+    >
+      <Text
+        style={[
+          styles.chipText,
+          { color: active ? colors.primaryText : colors.textSecondary },
+        ]}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+});
 
 export default function CheckScreen() {
   const { colors } = useTheme();
-  const { selectedDraw } = useDraws();
+  const { selectedDraw, history, loading, selectDraw } = useDraws();
   const [query, setQuery] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
+
+  const recentDraws = useMemo(
+    () => history.slice(0, MAX_RETENTION_DRAWS),
+    [history]
+  );
 
   const matchResult = useMemo(() => {
     if (!selectedDraw || !query.trim()) return null;
@@ -32,6 +146,11 @@ export default function CheckScreen() {
       })),
     };
   }, [query, selectedDraw]);
+
+  const seriesMismatch = useMemo(
+    () => hasSeriesMismatch(query, selectedDraw),
+    [query, selectedDraw]
+  );
 
   const handleTicketDetected = useCallback((ticket: string) => {
     setQuery(ticket);
@@ -52,12 +171,47 @@ export default function CheckScreen() {
     }
   }, [selectedDraw?.pdfUrl]);
 
+  const renderDrawChip = useCallback<ListRenderItem<DrawHistoryItem>>(
+    ({ item, index }) => (
+      <DrawSelectorChip
+        item={item}
+        isLatest={index === 0}
+        active={selectedDraw?.drawDate === item.drawDate}
+        colors={colors}
+        onSelect={selectDraw}
+      />
+    ),
+    [selectedDraw?.drawDate, colors, selectDraw]
+  );
+
+  const drawKeyExtractor = useCallback(
+    (item: DrawHistoryItem) => item.drawDate,
+    []
+  );
+
+  const checkedAgainstLabel = selectedDraw
+    ? `${selectedDraw.lotteryName} (${selectedDraw.drawCode}) · ${formatFullDate(selectedDraw.drawDate)}`
+    : '';
+
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: colors.background }]}
       contentContainerStyle={styles.content}
       keyboardShouldPersistTaps="handled"
     >
+      {recentDraws.length > 0 && (
+        <FlatList
+          horizontal
+          data={recentDraws}
+          renderItem={renderDrawChip}
+          keyExtractor={drawKeyExtractor}
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chipRow}
+          initialNumToRender={7}
+          maxToRenderPerBatch={7}
+        />
+      )}
+
       {selectedDraw && (
         <View
           style={[
@@ -65,13 +219,16 @@ export default function CheckScreen() {
             { backgroundColor: colors.surface, borderColor: colors.border },
           ]}
         >
-          <Text style={[styles.drawPillText, { color: colors.textSecondary }]}>
+          <Text
+            style={[styles.drawPillText, { color: colors.textSecondary }]}
+            numberOfLines={1}
+          >
             Checking against:{' '}
             <Text style={{ color: colors.text, fontWeight: '700' }}>
-              {selectedDraw.lotteryName} ({selectedDraw.drawCode}) •{' '}
-              {selectedDraw.drawDate}
+              {checkedAgainstLabel}
             </Text>
           </Text>
+          {loading && <ActivityIndicator size="small" color={colors.primary} />}
         </View>
       )}
 
@@ -140,6 +297,28 @@ export default function CheckScreen() {
         />
       )}
 
+      {seriesMismatch && (
+        <View
+          style={[
+            styles.hintBanner,
+            {
+              backgroundColor: colors.warningSurface,
+              borderColor: colors.warning,
+            },
+          ]}
+        >
+          <Ionicons
+            name="information-circle-outline"
+            size={18}
+            color={colors.warning}
+          />
+          <Text style={[styles.hintText, { color: colors.warning }]}>
+            Ticket series may belong to a different draw — check the selected
+            date above.
+          </Text>
+        </View>
+      )}
+
       {matchResult && (
         <View style={styles.resultSection}>
           {!matchResult.isValidInput ? (
@@ -183,6 +362,10 @@ export default function CheckScreen() {
                 </Text>
               </View>
 
+              <Text style={[styles.checkedLabel, { color: colors.textSecondary }]}>
+                Checked against: {checkedAgainstLabel}
+              </Text>
+
               {matchResult.formattedMatches.map((m, idx) => (
                 <View
                   key={`${m.tier}-${m.matchedNumber}-${idx}`}
@@ -207,7 +390,9 @@ export default function CheckScreen() {
                 </View>
               ))}
 
-              <Text style={[styles.verifyReminder, { color: colors.textSecondary }]}>
+              <Text
+                style={[styles.verifyReminder, { color: colors.textSecondary }]}
+              >
                 Please verify this result against the official Kerala Government
                 Gazette or PDF before claiming.
               </Text>
@@ -239,8 +424,10 @@ export default function CheckScreen() {
               <Text
                 style={[styles.statusSubtitle, { color: colors.textSecondary }]}
               >
-                Ticket {matchResult.normalized} did not match any prize tier in{' '}
-                {selectedDraw?.lotteryName} ({selectedDraw?.drawCode}).
+                Ticket {matchResult.normalized} did not match any prize tier.
+              </Text>
+              <Text style={[styles.checkedLabel, { color: colors.textMuted }]}>
+                Checked against: {checkedAgainstLabel}
               </Text>
             </View>
           )}
@@ -256,17 +443,37 @@ const styles = StyleSheet.create({
   },
   content: {
     padding: spacing.lg,
-    gap: spacing.md,
+    gap: spacing.sm,
     paddingBottom: spacing.xl * 2,
   },
+  chipRow: {
+    gap: spacing.xs,
+    paddingBottom: 2,
+  },
+  chip: {
+    borderWidth: 1,
+    borderRadius: radius.full,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 6,
+  },
+  chipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
   drawPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
     borderWidth: 1,
     borderRadius: radius.md,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
   },
   drawPillText: {
-    fontSize: 13,
+    flex: 1,
+    fontSize: 12,
   },
   modeRow: {
     flexDirection: 'row',
@@ -286,6 +493,21 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
+  hintBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  hintText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 17,
+  },
   resultSection: {
     marginTop: spacing.xs,
   },
@@ -304,6 +526,10 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
+  },
+  checkedLabel: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   statusSubtitle: {
     fontSize: 14,

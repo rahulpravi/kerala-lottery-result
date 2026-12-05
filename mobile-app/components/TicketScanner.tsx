@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AppState,
   Linking,
@@ -8,7 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import { useIsFocused } from '@react-navigation/native';
+import { useFocusEffect } from 'expo-router';
 import {
   BarcodeScanningResult,
   CameraView,
@@ -30,7 +30,7 @@ export function TicketScanner({
   onManualFallback,
 }: TicketScannerProps) {
   const { colors } = useTheme();
-  const isFocused = useIsFocused();
+  const [isFocused, setIsFocused] = useState(true);
   const [appState, setAppState] = useState<string>(AppState.currentState ?? 'active');
   const [permission, requestPermission] = useCameraPermissions();
   const [torchEnabled, setTorchEnabled] = useState(false);
@@ -44,6 +44,13 @@ export function TicketScanner({
 
   const scanLockRef = useRef(false);
   const isCameraActive = isFocused && appState === 'active';
+
+  useFocusEffect(
+    useCallback(() => {
+      setIsFocused(true);
+      return () => setIsFocused(false);
+    }, [])
+  );
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', setAppState);

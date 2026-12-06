@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -10,10 +10,17 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { ResultModal } from '../../components/ResultModal';
 import { SearchBar } from '../../components/SearchBar';
 import { TicketScanner } from '../../components/TicketScanner';
 import { MAX_RETENTION_DRAWS } from '../../services/api';
+import {
+  formatCheckedTimestamp,
+  formatFullDate,
+  formatShortDate,
+} from '../../services/dateFormat';
 import { useDraws } from '../../services/DrawContext';
 import {
   formatINR,
@@ -23,37 +30,6 @@ import {
 import { useTheme } from '../../theme/ThemeContext';
 import { radius, spacing, ThemeColors } from '../../theme/tokens';
 import { DrawHistoryItem, DrawResult } from '../../types/lottery';
-
-const MONTHS = [
-  'Jan',
-  'Feb',
-  'Mar',
-  'Apr',
-  'May',
-  'Jun',
-  'Jul',
-  'Aug',
-  'Sep',
-  'Oct',
-  'Nov',
-  'Dec',
-];
-
-function formatShortDate(isoDate: string): string {
-  const parts = isoDate.split('-');
-  if (parts.length !== 3) return isoDate;
-  const monthIdx = parseInt(parts[1], 10) - 1;
-  const month = MONTHS[monthIdx] ?? parts[1];
-  return `${parts[2]} ${month}`;
-}
-
-function formatFullDate(isoDate: string): string {
-  const parts = isoDate.split('-');
-  if (parts.length !== 3) return isoDate;
-  const monthIdx = parseInt(parts[1], 10) - 1;
-  const month = MONTHS[monthIdx] ?? parts[1];
-  return `${parts[2]} ${month} ${parts[0]}`;
-}
 
 function hasSeriesMismatch(rawQuery: string, draw: DrawResult | null): boolean {
   if (!draw) return false;
@@ -125,10 +101,28 @@ const DrawSelectorChip = React.memo(function DrawSelectorChip({
 });
 
 export default function CheckScreen() {
+  const { mode, date } = useLocalSearchParams<{ mode?: string; date?: string }>();
   const { colors } = useTheme();
   const { selectedDraw, history, loading, selectDraw } = useDraws();
+
   const [query, setQuery] = useState('');
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [modalVisible, setModalVisible] = useState(false);
+  const [checkedAt, setCheckedAt] = useState('');
+  const [scannerResetKey, setScannerResetKey] = useState(0);
+
+  // Sync mode/date params when navigated from Result Detail "Scan Lottery"
+  useEffect(() => {
+    if (mode === 'scan') {
+      setScannerOpen(true);
+    }
+    if (date && selectedDraw?.drawDate !== date) {
+      const target = history.find((h) => h.drawDate === date);
+      if (target) {
+        selectDraw(target);
+      }
+    }
+  }, [mode, date, selectedDraw?.drawDate, history, selectDraw]);
 
   const recentDraws = useMemo(
     () => history.slice(0, MAX_RETENTION_DRAWS),
@@ -154,11 +148,27 @@ export default function CheckScreen() {
 
   const handleTicketDetected = useCallback((ticket: string) => {
     setQuery(ticket);
-    setScannerOpen(false);
+    setCheckedAt(formatCheckedTimestamp(new Date()));
+    setModalVisible(true);
+  }, []);
+
+  const handleManualCheckSubmit = useCallback(() => {
+    if (!selectedDraw || !query.trim()) return;
+    const res = matchTicketAgainstDraw(query, selectedDraw);
+    if (res.isValidInput) {
+      setCheckedAt(formatCheckedTimestamp(new Date()));
+      setModalVisible(true);
+    }
+  }, [query, selectedDraw]);
+
+  const handleCloseModal = useCallback(() => {
+    setModalVisible(false);
+    setScannerResetKey((k) => k + 1);
   }, []);
 
   const handleClear = useCallback(() => {
     setQuery('');
+    setModalVisible(false);
   }, []);
 
   const handleManualFallback = useCallback(() => {
@@ -194,246 +204,267 @@ export default function CheckScreen() {
     : '';
 
   return (
-    <ScrollView
-      style={[styles.container, { backgroundColor: colors.background }]}
-      contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled"
-    >
-      {recentDraws.length > 0 && (
-        <FlatList
-          horizontal
-          data={recentDraws}
-          renderItem={renderDrawChip}
-          keyExtractor={drawKeyExtractor}
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chipRow}
-          initialNumToRender={7}
-          maxToRenderPerBatch={7}
-        />
-      )}
+    <>
+      <ScrollView
+        style={[styles.container, { backgroundColor: colors.background }]}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+      >
+        {recentDraws.length > 0 && (
+          <FlatList
+            horizontal
+            data={recentDraws}
+            renderItem={renderDrawChip}
+            keyExtractor={drawKeyExtractor}
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.chipRow}
+            initialNumToRender={7}
+            maxToRenderPerBatch={7}
+          />
+        )}
 
-      {selectedDraw && (
-        <View
-          style={[
-            styles.drawPill,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
-        >
-          <Text
-            style={[styles.drawPillText, { color: colors.textSecondary }]}
-            numberOfLines={1}
+        {selectedDraw && (
+          <View
+            style={[
+              styles.drawPill,
+              { backgroundColor: colors.surface, borderColor: colors.border },
+            ]}
           >
-            Checking against:{' '}
-            <Text style={{ color: colors.text, fontWeight: '700' }}>
-              {checkedAgainstLabel}
+            <Text
+              style={[styles.drawPillText, { color: colors.textSecondary }]}
+              numberOfLines={1}
+            >
+              Checking against:{' '}
+              <Text style={{ color: colors.text, fontWeight: '700' }}>
+                {checkedAgainstLabel}
+              </Text>
             </Text>
-          </Text>
-          {loading && <ActivityIndicator size="small" color={colors.primary} />}
-        </View>
-      )}
+            {loading && <ActivityIndicator size="small" color={colors.primary} />}
+          </View>
+        )}
 
-      <View style={styles.modeRow}>
-        <Pressable
-          onPress={() => setScannerOpen(false)}
-          style={[
-            styles.modeBtn,
-            {
-              backgroundColor: !scannerOpen ? colors.primary : colors.surface,
-              borderColor: !scannerOpen ? colors.primary : colors.border,
-            },
-          ]}
-        >
-          <Ionicons
-            name="search-outline"
-            size={16}
-            color={!scannerOpen ? colors.primaryText : colors.text}
-          />
-          <Text
+        <View style={styles.modeRow}>
+          <Pressable
+            onPress={() => setScannerOpen(false)}
             style={[
-              styles.modeText,
-              { color: !scannerOpen ? colors.primaryText : colors.text },
+              styles.modeBtn,
+              {
+                backgroundColor: !scannerOpen ? colors.primary : colors.surface,
+                borderColor: !scannerOpen ? colors.primary : colors.border,
+              },
             ]}
           >
-            Manual Check
-          </Text>
-        </Pressable>
-
-        <Pressable
-          onPress={() => setScannerOpen(true)}
-          style={[
-            styles.modeBtn,
-            {
-              backgroundColor: scannerOpen ? colors.primary : colors.surface,
-              borderColor: scannerOpen ? colors.primary : colors.border,
-            },
-          ]}
-        >
-          <Ionicons
-            name="barcode-outline"
-            size={16}
-            color={scannerOpen ? colors.primaryText : colors.text}
-          />
-          <Text
-            style={[
-              styles.modeText,
-              { color: scannerOpen ? colors.primaryText : colors.text },
-            ]}
-          >
-            Scan Barcode
-          </Text>
-        </Pressable>
-      </View>
-
-      {scannerOpen ? (
-        <TicketScanner
-          onTicketDetected={handleTicketDetected}
-          onManualFallback={handleManualFallback}
-        />
-      ) : (
-        <SearchBar
-          value={query}
-          onChangeText={setQuery}
-          onClear={handleClear}
-        />
-      )}
-
-      {seriesMismatch && (
-        <View
-          style={[
-            styles.hintBanner,
-            {
-              backgroundColor: colors.warningSurface,
-              borderColor: colors.warning,
-            },
-          ]}
-        >
-          <Ionicons
-            name="information-circle-outline"
-            size={18}
-            color={colors.warning}
-          />
-          <Text style={[styles.hintText, { color: colors.warning }]}>
-            Ticket series may belong to a different draw — check the selected
-            date above.
-          </Text>
-        </View>
-      )}
-
-      {matchResult && (
-        <View style={styles.resultSection}>
-          {!matchResult.isValidInput ? (
-            <View
+            <Ionicons
+              name="search-outline"
+              size={16}
+              color={!scannerOpen ? colors.primaryText : colors.text}
+            />
+            <Text
               style={[
-                styles.statusCard,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                },
+                styles.modeText,
+                { color: !scannerOpen ? colors.primaryText : colors.text },
               ]}
             >
-              <Text style={[styles.statusTitle, { color: colors.text }]}>
-                Enter a valid ticket format
-              </Text>
-              <Text
-                style={[styles.statusSubtitle, { color: colors.textSecondary }]}
+              Manual Check
+            </Text>
+          </Pressable>
+
+          <Pressable
+            onPress={() => setScannerOpen(true)}
+            style={[
+              styles.modeBtn,
+              {
+                backgroundColor: scannerOpen ? colors.primary : colors.surface,
+                borderColor: scannerOpen ? colors.primary : colors.border,
+              },
+            ]}
+          >
+            <Ionicons
+              name="barcode-outline"
+              size={16}
+              color={scannerOpen ? colors.primaryText : colors.text}
+            />
+            <Text
+              style={[
+                styles.modeText,
+                { color: scannerOpen ? colors.primaryText : colors.text },
+              ]}
+            >
+              Scan Barcode
+            </Text>
+          </Pressable>
+        </View>
+
+        {scannerOpen ? (
+          <TicketScanner
+            onTicketDetected={handleTicketDetected}
+            onManualFallback={handleManualFallback}
+            resetTrigger={scannerResetKey}
+          />
+        ) : (
+          <View style={styles.manualWrap}>
+            <SearchBar
+              value={query}
+              onChangeText={setQuery}
+              onClear={handleClear}
+              onSubmitEditing={handleManualCheckSubmit}
+            />
+            {matchResult?.isValidInput && (
+              <Pressable
+                onPress={handleManualCheckSubmit}
+                style={[styles.checkBtn, { backgroundColor: colors.primary }]}
               >
-                Accepted formats: Full (e.g. MD 870197), 6 digits (870197), or
-                last 4 digits (0197).
-              </Text>
-            </View>
-          ) : matchResult.isWinner ? (
-            <View
-              style={[
-                styles.statusCard,
-                {
-                  backgroundColor: colors.successSurface,
-                  borderColor: colors.success,
-                },
-              ]}
-            >
-              <View style={styles.winnerHeader}>
-                <Ionicons
-                  name="checkmark-circle"
-                  size={24}
-                  color={colors.success}
-                />
-                <Text style={[styles.statusTitle, { color: colors.success }]}>
-                  Match Found for {matchResult.normalized}
+                <Text
+                  style={[styles.checkBtnText, { color: colors.primaryText }]}
+                >
+                  Check Ticket
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        )}
+
+        {seriesMismatch && (
+          <View
+            style={[
+              styles.hintBanner,
+              {
+                backgroundColor: colors.warningSurface,
+                borderColor: colors.warning,
+              },
+            ]}
+          >
+            <Ionicons
+              name="information-circle-outline"
+              size={18}
+              color={colors.warning}
+            />
+            <Text style={[styles.hintText, { color: colors.warning }]}>
+              Ticket series may belong to a different draw — check the selected
+              date above.
+            </Text>
+          </View>
+        )}
+
+        {matchResult && (
+          <View style={styles.resultSection}>
+            {!matchResult.isValidInput ? (
+              <View
+                style={[
+                  styles.statusCard,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <Text style={[styles.statusTitle, { color: colors.text }]}>
+                  Enter a valid ticket format
+                </Text>
+                <Text
+                  style={[styles.statusSubtitle, { color: colors.textSecondary }]}
+                >
+                  Accepted formats: Full (e.g. MD 870197), 6 digits (870197), or
+                  last 4 digits (0197).
                 </Text>
               </View>
-
-              <Text style={[styles.checkedLabel, { color: colors.textSecondary }]}>
-                Checked against: {checkedAgainstLabel}
-              </Text>
-
-              {matchResult.formattedMatches.map((m, idx) => (
-                <View
-                  key={`${m.tier}-${m.matchedNumber}-${idx}`}
-                  style={[styles.matchRow, { borderTopColor: colors.border }]}
-                >
-                  <View>
-                    <Text style={[styles.matchTier, { color: colors.text }]}>
-                      {m.tier}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.matchDetail,
-                        { color: colors.textSecondary },
-                      ]}
-                    >
-                      Matched: {m.matchedNumber} ({m.matchType})
-                    </Text>
-                  </View>
-                  <Text style={[styles.matchAmount, { color: colors.success }]}>
-                    {m.formattedAmount}
+            ) : matchResult.isWinner ? (
+              <View
+                style={[
+                  styles.statusCard,
+                  {
+                    backgroundColor: colors.successSurface,
+                    borderColor: colors.success,
+                  },
+                ]}
+              >
+                <View style={styles.winnerHeader}>
+                  <Ionicons
+                    name="checkmark-circle"
+                    size={24}
+                    color={colors.success}
+                  />
+                  <Text style={[styles.statusTitle, { color: colors.success }]}>
+                    Match Found for {matchResult.normalized}
                   </Text>
                 </View>
-              ))}
 
-              <Text
-                style={[styles.verifyReminder, { color: colors.textSecondary }]}
-              >
-                Please verify this result against the official Kerala Government
-                Gazette or PDF before claiming.
-              </Text>
-
-              {selectedDraw?.pdfUrl && (
-                <Pressable
-                  onPress={handleOpenPdf}
-                  style={[styles.pdfLinkBtn, { borderColor: colors.success }]}
+                <Text
+                  style={[styles.checkedLabel, { color: colors.textSecondary }]}
                 >
-                  <Text style={[styles.pdfLinkText, { color: colors.success }]}>
-                    Open Official PDF
-                  </Text>
-                </Pressable>
-              )}
-            </View>
-          ) : (
-            <View
-              style={[
-                styles.statusCard,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                },
-              ]}
-            >
-              <Text style={[styles.statusTitle, { color: colors.text }]}>
-                No Prize Matched
-              </Text>
-              <Text
-                style={[styles.statusSubtitle, { color: colors.textSecondary }]}
+                  Checked against: {checkedAgainstLabel}
+                </Text>
+
+                {matchResult.formattedMatches.map((m, idx) => (
+                  <View
+                    key={`${m.tier}-${m.matchedNumber}-${idx}`}
+                    style={[styles.matchRow, { borderTopColor: colors.border }]}
+                  >
+                    <View>
+                      <Text style={[styles.matchTier, { color: colors.text }]}>
+                        {m.tier}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.matchDetail,
+                          { color: colors.textSecondary },
+                        ]}
+                      >
+                        Matched: {m.matchedNumber} ({m.matchType})
+                      </Text>
+                    </View>
+                    <Text style={[styles.matchAmount, { color: colors.success }]}>
+                      {m.formattedAmount}
+                    </Text>
+                  </View>
+                ))}
+
+                {selectedDraw?.pdfUrl && (
+                  <Pressable
+                    onPress={handleOpenPdf}
+                    style={[styles.pdfLinkBtn, { borderColor: colors.success }]}
+                  >
+                    <Text style={[styles.pdfLinkText, { color: colors.success }]}>
+                      Open Official PDF
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            ) : (
+              <View
+                style={[
+                  styles.statusCard,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
+                ]}
               >
-                Ticket {matchResult.normalized} did not match any prize tier.
-              </Text>
-              <Text style={[styles.checkedLabel, { color: colors.textMuted }]}>
-                Checked against: {checkedAgainstLabel}
-              </Text>
-            </View>
-          )}
-        </View>
-      )}
-    </ScrollView>
+                <Text style={[styles.statusTitle, { color: colors.text }]}>
+                  No Prize Matched
+                </Text>
+                <Text
+                  style={[styles.statusSubtitle, { color: colors.textSecondary }]}
+                >
+                  Ticket {matchResult.normalized} did not match any prize tier.
+                </Text>
+                <Text style={[styles.checkedLabel, { color: colors.textMuted }]}>
+                  Checked against: {checkedAgainstLabel}
+                </Text>
+              </View>
+            )}
+          </View>
+        )}
+      </ScrollView>
+
+      <ResultModal
+        visible={modalVisible}
+        matchResult={matchResult}
+        draw={selectedDraw}
+        checkedAt={checkedAt}
+        onClose={handleCloseModal}
+      />
+    </>
   );
 }
 
@@ -492,6 +523,19 @@ const styles = StyleSheet.create({
   modeText: {
     fontSize: 14,
     fontWeight: '700',
+  },
+  manualWrap: {
+    gap: spacing.sm,
+  },
+  checkBtn: {
+    borderRadius: radius.md,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkBtnText: {
+    fontSize: 15,
+    fontWeight: '800',
   },
   hintBanner: {
     flexDirection: 'row',
@@ -556,11 +600,6 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
-  },
-  verifyReminder: {
-    fontSize: 12,
-    lineHeight: 18,
-    marginTop: spacing.xs,
   },
   pdfLinkBtn: {
     alignSelf: 'flex-start',

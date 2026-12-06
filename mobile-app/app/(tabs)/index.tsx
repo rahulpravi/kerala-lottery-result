@@ -2,7 +2,6 @@ import React, { useCallback, useMemo } from 'react';
 import {
   ActivityIndicator,
   FlatList,
-  Linking,
   ListRenderItem,
   Pressable,
   RefreshControl,
@@ -10,132 +9,142 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { PrizeCard } from '../../components/PrizeCard';
 import { UpdateBanner } from '../../components/UpdateBanner';
 import { MAX_RETENTION_DRAWS } from '../../services/api';
+import { formatFullDate } from '../../services/dateFormat';
 import { useDraws } from '../../services/DrawContext';
 import { useTheme } from '../../theme/ThemeContext';
 import { radius, spacing, ThemeColors } from '../../theme/tokens';
-import { DrawHistoryItem, PrizeTier } from '../../types/lottery';
+import { DrawHistoryItem } from '../../types/lottery';
 
-interface HistoryChipProps {
+interface DrawListCardProps {
   item: DrawHistoryItem;
-  active: boolean;
+  isLatest: boolean;
   colors: ThemeColors;
-  onSelect: (item: DrawHistoryItem) => void;
+  onPress: (drawDate: string) => void;
 }
 
-const HistoryChip = React.memo(function HistoryChip({
+const DrawListCard = React.memo(function DrawListCard({
   item,
-  active,
+  isLatest,
   colors,
-  onSelect,
-}: HistoryChipProps) {
+  onPress,
+}: DrawListCardProps) {
   return (
     <Pressable
-      onPress={() => onSelect(item)}
-      style={[
-        styles.historyChip,
+      onPress={() => onPress(item.drawDate)}
+      style={({ pressed }) => [
+        styles.card,
         {
-          backgroundColor: active ? colors.primary : colors.surface,
-          borderColor: active ? colors.primary : colors.border,
+          backgroundColor: colors.surface,
+          borderColor: isLatest ? colors.primary : colors.border,
+          opacity: pressed ? 0.85 : 1,
         },
       ]}
     >
-      <Text
-        style={[
-          styles.historyDate,
-          { color: active ? colors.primaryText : colors.text },
-        ]}
-      >
-        {item.drawDate}
-      </Text>
-      <Text
-        style={[
-          styles.historyCode,
-          {
-            color: active ? colors.primaryText : colors.textMuted,
-          },
-        ]}
-      >
-        {item.drawCode}
-      </Text>
+      <View style={styles.cardBody}>
+        <View style={styles.titleRow}>
+          <Text style={[styles.lotteryName, { color: colors.text }]} numberOfLines={1}>
+            {item.lotteryName}
+          </Text>
+          {isLatest && (
+            <View
+              style={[
+                styles.latestPill,
+                { backgroundColor: colors.successSurface },
+              ]}
+            >
+              <Text style={[styles.latestText, { color: colors.success }]}>
+                Latest
+              </Text>
+            </View>
+          )}
+        </View>
+
+        <View style={styles.metaRow}>
+          <View
+            style={[
+              styles.codeBadge,
+              {
+                backgroundColor: colors.surfaceElevated,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Text style={[styles.codeText, { color: colors.primary }]}>
+              {item.drawCode}
+            </Text>
+          </View>
+          <Text style={[styles.dateText, { color: colors.textSecondary }]}>
+            {formatFullDate(item.drawDate)}
+          </Text>
+        </View>
+      </View>
+
+      <Ionicons name="chevron-forward" size={20} color={colors.textMuted} />
     </Pressable>
   );
 });
 
 export default function ResultsScreen() {
+  const router = useRouter();
   const { colors } = useTheme();
   const {
-    selectedDraw,
     history,
+    selectedDraw,
     loading,
     refreshing,
     error,
     updateInfo,
     dismissUpdate,
     refresh,
-    selectDraw,
   } = useDraws();
 
-  const handleOpenPdf = useCallback(() => {
-    if (selectedDraw?.pdfUrl) {
-      Linking.openURL(selectedDraw.pdfUrl);
+  const recentDraws = useMemo(() => {
+    if (history.length > 0) {
+      return history.slice(0, MAX_RETENTION_DRAWS);
     }
-  }, [selectedDraw?.pdfUrl]);
+    if (selectedDraw) {
+      return [
+        {
+          drawDate: selectedDraw.drawDate,
+          drawCode: selectedDraw.drawCode,
+          lotteryName: selectedDraw.lotteryName,
+          file: `results/${selectedDraw.drawDate}.json`,
+        },
+      ];
+    }
+    return [];
+  }, [history, selectedDraw]);
 
-  const renderHistoryItem = useCallback<ListRenderItem<DrawHistoryItem>>(
-    ({ item }) => (
-      <HistoryChip
+  const handleOpenDraw = useCallback(
+    (drawDate: string) => {
+      router.push({ pathname: '/result/[date]', params: { date: drawDate } });
+    },
+    [router]
+  );
+
+  const renderItem = useCallback<ListRenderItem<DrawHistoryItem>>(
+    ({ item, index }) => (
+      <DrawListCard
         item={item}
-        active={selectedDraw?.drawDate === item.drawDate}
+        isLatest={index === 0}
         colors={colors}
-        onSelect={selectDraw}
+        onPress={handleOpenDraw}
       />
     ),
-    [selectedDraw?.drawDate, colors, selectDraw]
+    [colors, handleOpenDraw]
   );
 
-  const historyKeyExtractor = useCallback(
-    (item: DrawHistoryItem) => item.drawDate,
-    []
-  );
-
-  const renderPrizeItem = useCallback<ListRenderItem<PrizeTier>>(
-    ({ item }) => <PrizeCard prize={item} />,
-    []
-  );
-
-  const prizeKeyExtractor = useCallback(
-    (item: PrizeTier) => `${item.tier}-${item.amount}`,
-    []
-  );
-
-  const visibleHistory = useMemo(
-    () => history.slice(0, MAX_RETENTION_DRAWS),
-    [history]
-  );
+  const keyExtractor = useCallback((item: DrawHistoryItem) => item.drawDate, []);
 
   const listHeader = useMemo(
     () => (
       <View>
         {updateInfo && (
           <UpdateBanner update={updateInfo} onDismiss={dismissUpdate} />
-        )}
-
-        {visibleHistory.length > 0 && (
-          <FlatList
-            horizontal
-            data={visibleHistory}
-            renderItem={renderHistoryItem}
-            keyExtractor={historyKeyExtractor}
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.historyRow}
-            initialNumToRender={7}
-            maxToRenderPerBatch={7}
-            removeClippedSubviews
-          />
         )}
 
         {error && (
@@ -154,90 +163,55 @@ export default function ResultsScreen() {
           </View>
         )}
 
-        {loading && !selectedDraw ? (
-          <View style={styles.centerBox}>
-            <ActivityIndicator size="large" color={colors.primary} />
-            <Text style={[styles.loadingText, { color: colors.textMuted }]}>
-              Loading latest draw...
-            </Text>
-          </View>
-        ) : selectedDraw ? (
-          <View
-            style={[
-              styles.drawHeaderCard,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}
-          >
-            <View style={styles.drawTitleRow}>
-              <View style={{ flex: 1 }}>
-                <Text style={[styles.lotteryName, { color: colors.text }]}>
-                  {selectedDraw.lotteryName}
-                </Text>
-                <Text style={[styles.drawMeta, { color: colors.textSecondary }]}>
-                  Draw {selectedDraw.drawCode} • {selectedDraw.drawDate}
-                </Text>
-              </View>
-              <Pressable
-                onPress={handleOpenPdf}
-                style={[styles.pdfBtn, { borderColor: colors.primary }]}
-              >
-                <Ionicons
-                  name="document-text-outline"
-                  size={16}
-                  color={colors.primary}
-                />
-                <Text style={[styles.pdfBtnText, { color: colors.primary }]}>
-                  Official PDF
-                </Text>
-              </Pressable>
-            </View>
-          </View>
-        ) : (
-          <View style={styles.centerBox}>
-            <Text style={[styles.loadingText, { color: colors.textMuted }]}>
-              No results available yet. Pull down to retry.
-            </Text>
-          </View>
-        )}
+        <Text style={[styles.sectionHeader, { color: colors.textMuted }]}>
+          RECENT 7 DRAWS
+        </Text>
       </View>
     ),
-    [
-      updateInfo,
-      dismissUpdate,
-      visibleHistory,
-      renderHistoryItem,
-      historyKeyExtractor,
-      error,
-      colors,
-      loading,
-      selectedDraw,
-      handleOpenPdf,
-    ]
+    [updateInfo, dismissUpdate, error, colors]
+  );
+
+  const listEmpty = useMemo(
+    () =>
+      loading ? (
+        <View style={styles.centerBox}>
+          <ActivityIndicator size="large" color={colors.primary} />
+          <Text style={[styles.loadingText, { color: colors.textMuted }]}>
+            Loading recent draws...
+          </Text>
+        </View>
+      ) : (
+        <View style={styles.centerBox}>
+          <Text style={[styles.loadingText, { color: colors.textMuted }]}>
+            No results available yet. Pull down to retry.
+          </Text>
+        </View>
+      ),
+    [loading, colors]
   );
 
   const listFooter = useMemo(
     () =>
-      selectedDraw ? (
+      recentDraws.length > 0 ? (
         <Text style={[styles.footerNote, { color: colors.textMuted }]}>
-          Unofficial result viewer. Always verify winning tickets against the
-          official Kerala Government Gazette.
+          Tap any draw to view full prize numbers or scan a ticket. Always
+          verify winning tickets with the official Kerala Government Gazette.
         </Text>
       ) : undefined,
-    [selectedDraw, colors.textMuted]
+    [recentDraws.length, colors.textMuted]
   );
 
   return (
     <FlatList
       style={[styles.container, { backgroundColor: colors.background }]}
       contentContainerStyle={styles.content}
-      data={selectedDraw?.prizes ?? []}
-      renderItem={renderPrizeItem}
-      keyExtractor={prizeKeyExtractor}
+      data={recentDraws}
+      renderItem={renderItem}
+      keyExtractor={keyExtractor}
       ListHeaderComponent={listHeader}
+      ListEmptyComponent={listEmpty}
       ListFooterComponent={listFooter}
-      initialNumToRender={5}
-      maxToRenderPerBatch={4}
-      windowSize={5}
+      initialNumToRender={7}
       removeClippedSubviews
       refreshControl={
         <RefreshControl
@@ -258,62 +232,67 @@ const styles = StyleSheet.create({
     padding: spacing.lg,
     paddingBottom: spacing.xl * 2,
   },
-  historyRow: {
-    gap: spacing.sm,
-    paddingBottom: spacing.md,
-  },
-  historyChip: {
-    borderWidth: 1,
-    borderRadius: radius.md,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    alignItems: 'center',
-  },
-  historyDate: {
-    fontSize: 13,
+  sectionHeader: {
+    fontSize: 12,
     fontWeight: '700',
-    fontVariant: ['tabular-nums'],
+    letterSpacing: 0.8,
+    marginBottom: spacing.sm,
   },
-  historyCode: {
-    fontSize: 11,
-    fontWeight: '600',
-    marginTop: 2,
-  },
-  drawHeaderCard: {
+  card: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     borderWidth: 1,
     borderRadius: radius.lg,
     padding: spacing.lg,
     marginBottom: spacing.md,
+    gap: spacing.md,
   },
-  drawTitleRow: {
+  cardBody: {
+    flex: 1,
+    gap: spacing.xs,
+  },
+  titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: spacing.sm,
   },
   lotteryName: {
-    fontSize: 22,
+    fontSize: 17,
     fontWeight: '800',
-    letterSpacing: 0.4,
+    letterSpacing: 0.3,
+    flexShrink: 1,
   },
-  drawMeta: {
-    fontSize: 14,
-    fontWeight: '600',
-    marginTop: 4,
-    fontVariant: ['tabular-nums'],
+  latestPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: radius.full,
   },
-  pdfBtn: {
+  latestText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: spacing.sm,
+    marginTop: 2,
+  },
+  codeBadge: {
     borderWidth: 1,
     borderRadius: radius.sm,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
   },
-  pdfBtnText: {
+  codeText: {
+    fontSize: 12,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  dateText: {
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   errorBanner: {
     borderWidth: 1,
@@ -336,7 +315,7 @@ const styles = StyleSheet.create({
   footerNote: {
     fontSize: 12,
     textAlign: 'center',
-    marginTop: spacing.md,
+    marginTop: spacing.sm,
     lineHeight: 18,
   },
 });

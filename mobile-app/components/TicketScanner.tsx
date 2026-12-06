@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Animated,
   AppState,
+  Easing,
   Linking,
   Pressable,
   StyleSheet,
@@ -15,7 +17,7 @@ import {
   useCameraPermissions,
 } from 'expo-camera';
 import * as Haptics from 'expo-haptics';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import { parseBarcodePayload } from '../services/matcher';
 import { useTheme } from '../theme/ThemeContext';
 import { radius, spacing } from '../theme/tokens';
@@ -23,11 +25,15 @@ import { radius, spacing } from '../theme/tokens';
 interface TicketScannerProps {
   onTicketDetected: (ticket: string) => void;
   onManualFallback: () => void;
+  resetTrigger?: number;
 }
+
+const FRAME_HEIGHT = 92;
 
 export function TicketScanner({
   onTicketDetected,
   onManualFallback,
+  resetTrigger = 0,
 }: TicketScannerProps) {
   const { colors } = useTheme();
   const [isFocused, setIsFocused] = useState(true);
@@ -36,6 +42,7 @@ export function TicketScanner({
   const [torchEnabled, setTorchEnabled] = useState(false);
   const [debugMode, setDebugMode] = useState(false);
   const [locked, setLocked] = useState(false);
+  const [qrHintVisible, setQrHintVisible] = useState(false);
   const [lastRawScan, setLastRawScan] = useState<{
     type: string;
     data: string;
@@ -43,6 +50,8 @@ export function TicketScanner({
   } | null>(null);
 
   const scanLockRef = useRef(false);
+  const qrUnlockTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const laserAnim = useRef(new Animated.Value(0)).current;
   const isCameraActive = isFocused && appState === 'active';
 
   useFocusEffect(
@@ -57,6 +66,44 @@ export function TicketScanner({
     return () => sub.remove();
   }, []);
 
+  // Reset scan lock when parent modal closes
+  useEffect(() => {
+    if (resetTrigger > 0) {
+      scanLockRef.current = false;
+      setLocked(false);
+      setQrHintVisible(false);
+    }
+  }, [resetTrigger]);
+
+  // Animated laser line loop when camera is active and unlocked
+  useEffect(() => {
+    if (!isCameraActive || locked) {
+      laserAnim.stopAnimation();
+      return;
+    }
+
+    laserAnim.setValue(0);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(laserAnim, {
+          toValue: FRAME_HEIGHT - 12,
+          duration: 1500,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+        Animated.timing(laserAnim, {
+          toValue: 0,
+          duration: 1500,
+          easing: Easing.inOut(Easing.ease),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+
+    return () => loop.stop();
+  }, [isCameraActive, locked, laserAnim]);
+
   // Automatically turn off torch when leaving the tab or backgrounding the app
   useEffect(() => {
     if (!isCameraActive && torchEnabled) {
@@ -67,6 +114,9 @@ export function TicketScanner({
   useEffect(() => {
     return () => {
       setTorchEnabled(false);
+      if (qrUnlockTimerRef.current) {
+        clearTimeout(qrUnlockTimerRef.current);
+      }
     };
   }, []);
 
@@ -75,7 +125,35 @@ export function TicketScanner({
     scanLockRef.current = true;
     setLocked(true);
 
-    const parsed = parseBarcodePayload(result.data);
+    const isQr = result.type?.toLowerCase() === 'qr';
+    const trimmedData = result.data.trim();
+    const parsed = isQr ? null : parseBarcodePayload(trimmedData);
+    const looksEncrypted =
+      !parsed &&
+      (trimmedData.length > 24 || /^[A-Fa-f0-9+/=]{16,}$/.test(trimmedData));
+
+    if (isQr || looksEncrypted) {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(
+        () => {}
+      );
+      setQrHintVisible(true);
+      setLastRawScan({
+        type: result.type,
+        data: result.data,
+        unrecognized: false,
+      });
+
+      if (qrUnlockTimerRef.current) {
+        clearTimeout(qrUnlockTimerRef.current);
+      }
+      qrUnlockTimerRef.current = setTimeout(() => {
+        scanLockRef.current = false;
+        setLocked(false);
+      }, 2500);
+      return;
+    }
+
+    setQrHintVisible(false);
     Haptics.notificationAsync(
       parsed
         ? Haptics.NotificationFeedbackType.Success
@@ -94,8 +172,12 @@ export function TicketScanner({
   };
 
   const handleScanAgain = () => {
+    if (qrUnlockTimerRef.current) {
+      clearTimeout(qrUnlockTimerRef.current);
+    }
     scanLockRef.current = false;
     setLocked(false);
+    setQrHintVisible(false);
     setLastRawScan(null);
   };
 
@@ -168,6 +250,12 @@ export function TicketScanner({
     );
   }
 
+  const bracketColor = qrHintVisible
+    ? colors.warning
+    : locked
+      ? colors.success
+      : colors.accent;
+
   return (
     <View style={styles.wrapper}>
       <View style={styles.cameraContainer}>
@@ -180,10 +268,11 @@ export function TicketScanner({
               barcodeTypes: [
                 'code128',
                 'code39',
+                'codabar',
                 'itf14',
                 'ean13',
+                'ean8',
                 'qr',
-                'pdf417',
               ],
             }}
             onBarcodeScanned={locked ? undefined : handleBarcodeScanned}
@@ -194,15 +283,59 @@ export function TicketScanner({
             <Text style={styles.pausedText}>Camera paused</Text>
           </View>
         )}
+
         <View style={styles.overlay} pointerEvents="none">
-          <View
-            style={[
-              styles.scanFrame,
-              { borderColor: locked ? colors.success : '#FFFFFF' },
-            ]}
-          />
+          <View style={styles.scanFrame}>
+            {/* Glowing corner brackets */}
+            <View
+              style={[
+                styles.corner,
+                styles.cornerTL,
+                { borderColor: bracketColor },
+              ]}
+            />
+            <View
+              style={[
+                styles.corner,
+                styles.cornerTR,
+                { borderColor: bracketColor },
+              ]}
+            />
+            <View
+              style={[
+                styles.corner,
+                styles.cornerBL,
+                { borderColor: bracketColor },
+              ]}
+            />
+            <View
+              style={[
+                styles.corner,
+                styles.cornerBR,
+                { borderColor: bracketColor },
+              ]}
+            />
+
+            {/* Animated scanning laser line */}
+            {isCameraActive && !locked && (
+              <Animated.View
+                style={[
+                  styles.laserLine,
+                  {
+                    backgroundColor: colors.accent,
+                    transform: [{ translateY: laserAnim }],
+                  },
+                ]}
+              />
+            )}
+          </View>
+
           <Text style={styles.overlayHint}>
-            {locked ? 'Scan captured' : 'Align ticket barcode inside the frame'}
+            {qrHintVisible
+              ? 'Flip ticket to scan front barcode'
+              : locked
+                ? 'Scan captured'
+                : 'Align the front-side barcode inside the frame'}
           </Text>
         </View>
 
@@ -224,6 +357,73 @@ export function TicketScanner({
           </View>
         )}
       </View>
+
+      {/* Visual Front-Ticket Placement Guide */}
+      <View
+        style={[
+          styles.guideCard,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}
+      >
+        <View
+          style={[
+            styles.miniTicket,
+            {
+              backgroundColor: colors.surfaceElevated,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <View style={[styles.miniTicketHeader, { backgroundColor: colors.border }]} />
+          <View style={[styles.miniTicketLine, { backgroundColor: colors.border }]} />
+          <View
+            style={[
+              styles.miniBarcodeHighlight,
+              {
+                borderColor: colors.primary,
+                backgroundColor: colors.background,
+              },
+            ]}
+          >
+            <MaterialCommunityIcons
+              name="barcode"
+              size={22}
+              color={colors.primary}
+            />
+          </View>
+        </View>
+
+        <View style={styles.guideTextWrap}>
+          <Text style={[styles.guideTitle, { color: colors.text }]}>
+            Front-Side Barcode
+          </Text>
+          <Text style={[styles.guideSubtitle, { color: colors.textSecondary }]}>
+            Point camera at the front-side barcode (bottom of ticket)
+          </Text>
+        </View>
+      </View>
+
+      {qrHintVisible && (
+        <View
+          style={[
+            styles.qrHintBox,
+            {
+              backgroundColor: colors.warningSurface,
+              borderColor: colors.warning,
+            },
+          ]}
+        >
+          <Ionicons
+            name="information-circle-outline"
+            size={20}
+            color={colors.warning}
+          />
+          <Text style={[styles.qrHintText, { color: colors.warning }]}>
+            Back-side QR is encrypted for official verification. Please flip the
+            ticket and scan the front Barcode.
+          </Text>
+        </View>
+      )}
 
       <View style={styles.bottomControls}>
         {locked && (
@@ -307,10 +507,10 @@ export function TicketScanner({
 
 const styles = StyleSheet.create({
   wrapper: {
-    gap: spacing.md,
+    gap: spacing.sm,
   },
   cameraContainer: {
-    height: 290,
+    height: 260,
     borderRadius: radius.lg,
     overflow: 'hidden',
     backgroundColor: '#000000',
@@ -335,21 +535,61 @@ const styles = StyleSheet.create({
     ...StyleSheet.absoluteFill,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.22)',
+    backgroundColor: 'rgba(0,0,0,0.28)',
   },
   scanFrame: {
-    width: '78%',
-    height: 120,
-    borderWidth: 2,
-    borderRadius: radius.md,
-    backgroundColor: 'transparent',
+    width: '88%',
+    height: FRAME_HEIGHT,
+    position: 'relative',
+    padding: 4,
+    backgroundColor: 'rgba(255,255,255,0.03)',
+  },
+  corner: {
+    position: 'absolute',
+    width: 20,
+    height: 20,
+    borderWidth: 3,
+  },
+  cornerTL: {
+    top: 0,
+    left: 0,
+    borderRightWidth: 0,
+    borderBottomWidth: 0,
+    borderTopLeftRadius: 6,
+  },
+  cornerTR: {
+    top: 0,
+    right: 0,
+    borderLeftWidth: 0,
+    borderBottomWidth: 0,
+    borderTopRightRadius: 6,
+  },
+  cornerBL: {
+    bottom: 0,
+    left: 0,
+    borderRightWidth: 0,
+    borderTopWidth: 0,
+    borderBottomLeftRadius: 6,
+  },
+  cornerBR: {
+    bottom: 0,
+    right: 0,
+    borderLeftWidth: 0,
+    borderTopWidth: 0,
+    borderBottomRightRadius: 6,
+  },
+  laserLine: {
+    height: 2,
+    width: '100%',
+    borderRadius: 2,
+    opacity: 0.9,
   },
   overlayHint: {
     color: '#FFFFFF',
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '600',
     marginTop: 12,
-    backgroundColor: 'rgba(0,0,0,0.55)',
+    backgroundColor: 'rgba(0,0,0,0.6)',
     paddingHorizontal: 12,
     paddingVertical: 4,
     borderRadius: radius.full,
@@ -372,6 +612,53 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '600',
+  },
+  guideCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    padding: spacing.sm,
+  },
+  miniTicket: {
+    width: 48,
+    height: 58,
+    borderWidth: 1,
+    borderRadius: 6,
+    padding: 4,
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  miniTicketHeader: {
+    width: '80%',
+    height: 5,
+    borderRadius: 2,
+  },
+  miniTicketLine: {
+    width: '60%',
+    height: 4,
+    borderRadius: 2,
+  },
+  miniBarcodeHighlight: {
+    width: '100%',
+    height: 24,
+    borderWidth: 1.5,
+    borderRadius: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  guideTextWrap: {
+    flex: 1,
+    gap: 2,
+  },
+  guideTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  guideSubtitle: {
+    fontSize: 12,
+    lineHeight: 16,
   },
   bottomControls: {
     flexDirection: 'row',
@@ -452,5 +739,20 @@ const styles = StyleSheet.create({
   debugMono: {
     fontSize: 12,
     fontVariant: ['tabular-nums'],
+  },
+  qrHintBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    borderWidth: 1,
+    borderRadius: radius.md,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+  },
+  qrHintText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    lineHeight: 18,
   },
 });

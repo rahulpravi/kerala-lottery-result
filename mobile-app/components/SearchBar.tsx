@@ -8,6 +8,7 @@ interface SearchBarProps {
   value: string;
   onChangeText: (text: string) => void;
   onClear: () => void;
+  onSubmitEditing?: () => void;
   placeholder?: string;
 }
 
@@ -15,6 +16,7 @@ export function SearchBar({
   value,
   onChangeText,
   onClear,
+  onSubmitEditing,
   placeholder = 'Enter ticket (e.g. MD 870197, 870197, or 0197)',
 }: SearchBarProps) {
   const { colors } = useTheme();
@@ -33,6 +35,7 @@ export function SearchBar({
       <TextInput
         value={value}
         onChangeText={onChangeText}
+        onSubmitEditing={onSubmitEditing}
         placeholder={placeholder}
         placeholderTextColor={colors.textMuted}
         autoCapitalize="characters"

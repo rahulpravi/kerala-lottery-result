@@ -39,6 +39,20 @@ function RootNavigator() {
         }}
       >
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="result/[date]"
+          options={{
+            headerShown: true,
+            title: 'Draw Result',
+            headerStyle: { backgroundColor: colors.surface },
+            headerTintColor: colors.text,
+            headerShadowVisible: false,
+            headerTitleStyle: {
+              fontWeight: '700',
+              fontSize: 17,
+            },
+          }}
+        />
       </Stack>
     </>
   );

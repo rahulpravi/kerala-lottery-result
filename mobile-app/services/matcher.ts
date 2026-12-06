@@ -17,22 +17,22 @@ export function normalizeTicketInput(raw: string): string {
 }
 
 export function parseBarcodePayload(raw: string): string | null {
-  const upper = raw.toUpperCase();
+  const upper = raw.toUpperCase().trim();
 
-  // Prefer full 2-letter series + 6 digits
-  const fullMatch = upper.match(/\b([A-Z]{2})\s*[-:]?\s*(\d{6})\b/);
+  // Prefer full 2-letter series + 6 digits (handles prefixes like KN652-KA123456 or MD870197)
+  const fullMatch = upper.match(/([A-Z]{2})\s*[-:]?\s*(\d{6})(?!\d)/);
   if (fullMatch) {
     return `${fullMatch[1]} ${fullMatch[2]}`;
   }
 
-  // Fallback to 6-digit sequence
-  const sixMatch = upper.match(/\b(\d{6})\b/);
+  // Fallback to standalone 6-digit sequence
+  const sixMatch = upper.match(/(?<!\d)(\d{6})(?!\d)/);
   if (sixMatch) {
     return sixMatch[1];
   }
 
-  // Fallback to 4-digit ending
-  const fourMatch = upper.match(/\b(\d{4})\b/);
+  // Fallback to standalone 4-digit ending
+  const fourMatch = upper.match(/(?<!\d)(\d{4})(?!\d)/);
   if (fourMatch) {
     return fourMatch[1];
   }

@@ -14,6 +14,14 @@ import { checkForAppUpdate } from '../../services/updateChecker';
 import { useTheme } from '../../theme/ThemeContext';
 import { radius, spacing } from '../../theme/tokens';
 
+async function openSafeUrl(url: string): Promise<void> {
+  try {
+    await Linking.openURL(url);
+  } catch {
+    // Ignore inability to open external URL
+  }
+}
+
 export default function SettingsScreen() {
   const { colors } = useTheme();
   const [updateStatus, setUpdateStatus] = useState<string | null>(null);
@@ -28,7 +36,7 @@ export default function SettingsScreen() {
     }
     if (res.hasUpdate) {
       setUpdateStatus(`Update v${res.latestVersion} available on GitHub Releases.`);
-      Linking.openURL(res.downloadUrl);
+      openSafeUrl(res.downloadUrl);
     } else {
       setUpdateStatus(`You are on the latest version (v${res.currentVersion}).`);
     }
@@ -90,28 +98,39 @@ export default function SettingsScreen() {
         ]}
       >
         <Text style={[styles.sectionTitle, { color: colors.text }]}>
-          Official Kerala Lottery Portals
+          Official Data Sources
         </Text>
         <Pressable
+          onPress={() => openSafeUrl('https://www.lotteryagent.kerala.gov.in/')}
+          style={[styles.linkRow, { borderColor: colors.border }]}
+        >
+          <Text style={[styles.linkText, { color: colors.primary }]}>
+            Kerala Lottery Official Portal
+          </Text>
+          <Ionicons name="open-outline" size={16} color={colors.primary} />
+        </Pressable>
+        <Pressable
           onPress={() =>
-            Linking.openURL('https://www.lotteryagent.kerala.gov.in/result/public/')
+            openSafeUrl('https://www.lotteryagent.kerala.gov.in/result/public/')
           }
           style={[styles.linkRow, { borderColor: colors.border }]}
         >
           <Text style={[styles.linkText, { color: colors.primary }]}>
-            Directorate of Kerala State Lotteries (LOTIS)
+            Official Public Results
           </Text>
           <Ionicons name="open-outline" size={16} color={colors.primary} />
         </Pressable>
-        <Pressable
-          onPress={() => Linking.openURL('https://result.keralalotteries.com/')}
-          style={[styles.linkRow, { borderColor: colors.border }]}
-        >
-          <Text style={[styles.linkText, { color: colors.primary }]}>
-            Kerala Lotteries Official Result Portal
-          </Text>
-          <Ionicons name="open-outline" size={16} color={colors.primary} />
-        </Pressable>
+
+        <Text style={[styles.disclaimer, { color: colors.textSecondary }]}>
+          K Lottery is an independent, ad-free app and is not affiliated with
+          the Government of Kerala or the Directorate of Kerala State Lotteries.
+          Always cross-check winning tickets with the official Kerala State
+          Lotteries portal or Government Gazette.
+        </Text>
+        <Text style={[styles.disclaimer, { color: colors.textMuted }]}>
+          Zero ads • Zero analytics • Camera barcode scanning runs 100%
+          on-device.
+        </Text>
       </View>
 
       <View
@@ -121,18 +140,29 @@ export default function SettingsScreen() {
         ]}
       >
         <Text style={[styles.sectionTitle, { color: colors.text }]}>
-          Disclaimer & Privacy
+          Developer & Support
         </Text>
-        <Text style={[styles.disclaimer, { color: colors.textSecondary }]}>
-          K Lottery is an unofficial app and is not affiliated with the
-          Government of Kerala or the Directorate of Kerala State Lotteries.
-          Results are fetched from official public releases; always verify
-          winning tickets with the Kerala Government Gazette.
-        </Text>
-        <Text style={[styles.disclaimer, { color: colors.textMuted }]}>
-          Zero ads • Zero analytics • Camera barcode scanning runs 100%
-          on-device.
-        </Text>
+        <Pressable
+          onPress={() => openSafeUrl('https://t.me/drdevil143')}
+          style={[styles.linkRow, { borderColor: colors.border }]}
+        >
+          <View style={styles.contactLeft}>
+            <Ionicons
+              name="paper-plane-outline"
+              size={18}
+              color={colors.primary}
+            />
+            <View>
+              <Text style={[styles.contactLabel, { color: colors.text }]}>
+                Telegram
+              </Text>
+              <Text style={[styles.contactHandle, { color: colors.primary }]}>
+                @drdevil143
+              </Text>
+            </View>
+          </View>
+          <Ionicons name="open-outline" size={16} color={colors.primary} />
+        </Pressable>
       </View>
     </ScrollView>
   );
@@ -188,6 +218,21 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     flex: 1,
     marginRight: spacing.sm,
+  },
+  contactLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    flex: 1,
+  },
+  contactLabel: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  contactHandle: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginTop: 1,
   },
   disclaimer: {
     fontSize: 13,

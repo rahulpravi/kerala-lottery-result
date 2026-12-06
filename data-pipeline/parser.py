@@ -16,9 +16,10 @@ HEADER_DRAW_RE = re.compile(
 FALLBACK_CODE_RE = re.compile(r"\b([A-Z]{2,4}-\d{1,4})\b")
 DATE_RE = re.compile(r"(\d{2})[/\-.](\d{2})[/\-.](\d{4})")
 
-# Prize tier header pattern: e.g. "1st Prize Rs :10000000/-", "Consolation Prize - ₹ 5,000/-", "Cons Prize-Rs :5000/-"
+# Prize tier header pattern: handles "1st Prize Rs :10000000/-", "Consolation Prize - Rs.5,000/-",
+# "Cons Prize-Rs :5000/-", "Cons. Prize : ₹ 5,000/-", and multi-line whitespace
 PRIZE_HEADER_RE = re.compile(
-    r"((?:Consolation|Cons\.?)\s+Prize|\d+(?:st|nd|rd|th)\s+Prize)\s*[-–:]?\s*(?:Rs\.?|₹)?\s*:?\s*([\d,]+)\s*/?-?",
+    r"((?:Consolation|Cons\.?)\s+Prize|\d+(?:st|nd|rd|th)\s+Prize)\s*[-–:.]?\s*(?:Rs\.?|₹)?\s*[:\-–]?\s*([\d,]+)\s*/?-?",
     re.IGNORECASE,
 )
 
@@ -141,6 +142,43 @@ def _extract_numbers_for_section(tier_name: str, section_body: str) -> tuple[str
     return "last4", _dedupe_preserve_order(four_matches)
 
 
+def split_merged_consolation(prizes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Safeguard: split 1st Prize if Consolation numbers were merged into it."""
+    has_consolation = any(p.get("tier", "").lower() == "consolation prize" for p in prizes)
+    if has_consolation:
+        return prizes
+
+    updated: list[dict[str, Any]] = []
+    for prize in prizes:
+        if (
+            prize.get("tier", "").lower() == "1st prize"
+            and prize.get("matchType") == "full"
+            and len(prize.get("numbers", [])) > 1
+        ):
+            numbers = prize["numbers"]
+            six_digits = []
+            for num in numbers:
+                m = FULL_TICKET_RE.match(num.strip())
+                if m:
+                    six_digits.append(m.group(2))
+
+            if len(six_digits) == len(numbers) and len(set(six_digits)) == 1:
+                updated.append({**prize, "numbers": [numbers[0]]})
+                updated.append(
+                    {
+                        "tier": "Consolation Prize",
+                        "amount": 5000,
+                        "matchType": "full",
+                        "numbers": numbers[1:],
+                    }
+                )
+                continue
+
+        updated.append(prize)
+
+    return updated
+
+
 def parse_lottery_text(
     text: str,
     pdf_url: str,
@@ -176,6 +214,8 @@ def parse_lottery_text(
                 "numbers": numbers,
             }
         )
+
+    prizes = split_merged_consolation(prizes)
 
     if updated_at is None:
         updated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

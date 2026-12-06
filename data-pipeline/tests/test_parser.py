@@ -147,6 +147,49 @@ DN 936197 DO 936197 DP 936197
     assert tiers["Consolation Prize"]["numbers"] == ["DN 936197", "DO 936197", "DP 936197"]
 
 
+def test_parse_flexible_consolation_headers() -> None:
+    text = """
+KARUNYA PLUS LOTTERY NO.KN-652th DRAW held on:- 03/12/2026
+1st Prize Rs :10000000/-
+PS 629693
+Consolation Prize - Rs.5,000/-
+PN 629693 PO 629693 PP 629693
+2nd Prize Rs :3000000/-
+PA 112233
+"""
+    result = parse_lottery_text(
+        text,
+        pdf_url="https://result.keralalotteries.com/viewlotisresult.php?drawserial=75458",
+    )
+    validate_draw_result(result)
+    tiers = {p["tier"]: p for p in result["prizes"]}
+    assert tiers["1st Prize"]["numbers"] == ["PS 629693"]
+    assert tiers["Consolation Prize"]["amount"] == 5000
+    assert tiers["Consolation Prize"]["numbers"] == ["PN 629693", "PO 629693", "PP 629693"]
+
+
+def test_post_parse_safeguard_splits_merged_consolation() -> None:
+    text = """
+KARUNYA PLUS LOTTERY NO.KN-652th DRAW held on:- 03/12/2026
+1st Prize Rs :10000000/-
+PS 629693
+PN 629693 PO 629693 PP 629693 PR 629693 PT 629693
+PU 629693 PV 629693 PW 629693 PX 629693 PY 629693 PZ 629693
+2nd Prize Rs :3000000/-
+PA 112233
+"""
+    result = parse_lottery_text(
+        text,
+        pdf_url="https://result.keralalotteries.com/viewlotisresult.php?drawserial=75458",
+    )
+    validate_draw_result(result)
+    assert result["prizes"][0]["tier"] == "1st Prize"
+    assert result["prizes"][0]["numbers"] == ["PS 629693"]
+    assert result["prizes"][1]["tier"] == "Consolation Prize"
+    assert result["prizes"][1]["amount"] == 5000
+    assert len(result["prizes"][1]["numbers"]) == 11
+
+
 def test_schema_validation_rejects_invalid_payloads() -> None:
     with pytest.raises(SchemaValidationError):
         validate_draw_result({"drawCode": "SM-83"})

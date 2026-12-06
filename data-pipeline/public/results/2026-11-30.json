@@ -10,7 +10,14 @@
       "amount": 10000000,
       "matchType": "full",
       "numbers": [
-        "BY 923487",
+        "BY 923487"
+      ]
+    },
+    {
+      "tier": "Consolation Prize",
+      "amount": 5000,
+      "matchType": "full",
+      "numbers": [
         "BN 923487",
         "BO 923487",
         "BP 923487",

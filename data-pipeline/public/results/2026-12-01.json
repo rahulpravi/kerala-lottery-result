@@ -10,7 +10,14 @@
       "amount": 10000000,
       "matchType": "full",
       "numbers": [
-        "SM 219428",
+        "SM 219428"
+      ]
+    },
+    {
+      "tier": "Consolation Prize",
+      "amount": 5000,
+      "matchType": "full",
+      "numbers": [
         "SA 219428",
         "SB 219428",
         "SC 219428",

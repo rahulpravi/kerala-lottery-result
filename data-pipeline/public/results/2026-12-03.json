@@ -10,7 +10,14 @@
       "amount": 10000000,
       "matchType": "full",
       "numbers": [
-        "PS 629693",
+        "PS 629693"
+      ]
+    },
+    {
+      "tier": "Consolation Prize",
+      "amount": 5000,
+      "matchType": "full",
+      "numbers": [
         "PN 629693",
         "PO 629693",
         "PP 629693",

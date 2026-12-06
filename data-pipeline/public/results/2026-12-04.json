@@ -10,7 +10,14 @@
       "amount": 10000000,
       "matchType": "full",
       "numbers": [
-        "RN 210865",
+        "RN 210865"
+      ]
+    },
+    {
+      "tier": "Consolation Prize",
+      "amount": 5000,
+      "matchType": "full",
+      "numbers": [
         "RO 210865",
         "RP 210865",
         "RR 210865",
